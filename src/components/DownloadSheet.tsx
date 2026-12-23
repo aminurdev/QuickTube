@@ -95,6 +95,8 @@ function shortLabel(o: DownloadOption): string {
 
 export const DownloadSheetHost: React.FC = () => {
   const { sheet, closeSheet, settings, showToast, selectRootTab, openExternal } = useApp();
+  const [renderedSheet, setRenderedSheet] = useState(sheet);
+  const [closing, setClosing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [details, setDetails] = useState<VideoDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,8 +111,7 @@ export const DownloadSheetHost: React.FC = () => {
     null,
   );
 
-  const load = async (force = false) => {
-    if (!sheet) return;
+  const load = async (targetUrl: string, force = false) => {
     setLoading(true);
     setError(null);
     setShowAll(false);
@@ -118,7 +119,7 @@ export const DownloadSheetHost: React.FC = () => {
     setCut(null);
     setDuplicate(null);
     try {
-      const d = await api.resolveDownloadUrl(sheet.url, force);
+      const d = await api.resolveDownloadUrl(targetUrl, force);
       setDetails(d);
     } catch (e: unknown) {
       setDetails(null);
@@ -129,8 +130,19 @@ export const DownloadSheetHost: React.FC = () => {
   };
 
   useEffect(() => {
-    if (sheet) load(false);
-  }, [sheet?.url]);
+    if (sheet) {
+      setRenderedSheet(sheet);
+      setClosing(false);
+      load(sheet.url, false);
+    } else if (renderedSheet) {
+      setClosing(true);
+      const t = window.setTimeout(() => {
+        setRenderedSheet(null);
+        setClosing(false);
+      }, 220);
+      return () => window.clearTimeout(t);
+    }
+  }, [sheet]);
 
   const durationMs = (details?.item.durationSec ?? 0) * 1000;
 
@@ -144,7 +156,8 @@ export const DownloadSheetHost: React.FC = () => {
     return choices.find((c) => c.id === selectedId) ?? defaultChoice(choices, settings.defaultQuality);
   }, [choices, selectedId, settings.defaultQuality]);
 
-  if (!sheet) return null;
+  if (!renderedSheet) return null;
+  const activeSheet = renderedSheet;
 
   const displayedList = showAll ? orderedOptions(choices) : quickPicks(choices);
   const audioList = displayedList.filter((o) => o.kind === "AUDIO");
@@ -154,9 +167,9 @@ export const DownloadSheetHost: React.FC = () => {
     if (!details) return;
     const req = optionToRequest(
       opt,
-      details.item.title || sheet.preview?.title || "video",
-      details.item.url || sheet.url,
-      details.item.thumbnail || sheet.preview?.thumbnail || null,
+      details.item.title || activeSheet.preview?.title || "video",
+      details.item.url || activeSheet.url,
+      details.item.thumbnail || activeSheet.preview?.thumbnail || null,
       details.item.durationSec,
       details.headers,
       cut,
@@ -187,7 +200,7 @@ export const DownloadSheetHost: React.FC = () => {
             : opt.ext.toUpperCase()
           : null;
       const existing = await api.findExistingDownload(
-        details.item.url || sheet.url,
+        details.item.url || activeSheet.url,
         details.item.title,
         quality,
       );
@@ -232,14 +245,27 @@ export const DownloadSheetHost: React.FC = () => {
   return (
     <div
       onClick={closeSheet}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className={`${
+        closing ? "qt-backdrop-out pointer-events-none" : "qt-backdrop-in"
+      } fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center px-0 sm:px-4`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[520px] max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface-low)] border border-[var(--outline-variant)] shadow-2xl overflow-hidden"
+        className={`${
+          closing ? "qt-sheet-out" : "qt-sheet-in"
+        } w-full max-w-[540px] max-h-[86vh] flex flex-col rounded-t-[28px] bg-[var(--surface-low)] border-t border-x border-[var(--outline-variant)]/80 shadow-[0_-12px_40px_rgba(0,0,0,0.45)] overflow-hidden`}
       >
+        {/* Android Bottom Sheet Drag Handle */}
+        <div
+          onClick={closeSheet}
+          title="Close"
+          className="flex justify-center pt-3 pb-1.5 cursor-pointer shrink-0 group"
+        >
+          <div className="w-9 h-1 rounded-full bg-[var(--on-surface-variant)]/40 group-hover:bg-[var(--on-surface-variant)]/70 transition-colors" />
+        </div>
+
         {/* Top bar / Header */}
-        <div className="px-5 pt-4 pb-3 border-b border-[var(--outline-variant)]/40 shrink-0">
+        <div className="px-5 pt-1 pb-2.5 shrink-0">
           {showAll ? (
             <div className="flex items-center gap-2">
               <button
@@ -259,7 +285,7 @@ export const DownloadSheetHost: React.FC = () => {
           ) : (
             <div className="flex items-center gap-3">
               <Thumbnail
-                src={details?.item.thumbnail ?? sheet.preview?.thumbnail}
+                src={details?.item.thumbnail ?? activeSheet.preview?.thumbnail}
                 className="w-24 aspect-video rounded-xl"
               >
                 {(details?.item.durationSec ?? 0) > 0 && (
@@ -270,10 +296,10 @@ export const DownloadSheetHost: React.FC = () => {
               </Thumbnail>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold line-clamp-2 text-[var(--on-bg)] leading-snug">
-                  {details?.item.title || sheet.preview?.title || "Resolving link…"}
+                  {details?.item.title || activeSheet.preview?.title || "Resolving link…"}
                 </p>
                 <p className="text-xs text-[var(--on-surface-variant)] truncate mt-0.5">
-                  {urlHost(sheet.url)}
+                  {urlHost(activeSheet.url)}
                 </p>
               </div>
               {details?.cuttable && durationMs > 0 && !loading && (
@@ -391,11 +417,11 @@ export const DownloadSheetHost: React.FC = () => {
             <div className="px-5 pb-4">
               <ErrorBox
                 message={error || "No downloadable formats found for this link."}
-                onRetry={() => load(true)}
+                onRetry={() => load(activeSheet.url, true)}
               />
               <PillButton
                 label="Open in browser"
-                onClick={() => openExternal(sheet.url, false)}
+                onClick={() => openExternal(activeSheet.url, false)}
                 icon={<ExternalLink className="w-4 h-4" />}
                 secondary
                 className="w-full"
@@ -453,7 +479,7 @@ export const DownloadSheetHost: React.FC = () => {
 
         {/* Bottom action bar */}
         {!loading && selected && (
-          <div className="px-5 py-3.5 border-t border-[var(--outline-variant)]/40 flex items-center gap-2 shrink-0 bg-[var(--surface-low)]">
+          <div className="px-5 pt-2.5 pb-4 flex items-center gap-2 shrink-0 bg-[var(--surface-low)]">
             <PillButton
               label={`${cut ? "Download cut · " : "Download · "}${shortLabel(selected)}${
                 shownSize > 0 ? ` · ${cut ? "~" : ""}${formatBytes(shownSize)}` : ""

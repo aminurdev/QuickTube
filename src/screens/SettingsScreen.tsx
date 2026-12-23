@@ -15,10 +15,9 @@ import {
   PlayCircle,
   RefreshCw,
   Subtitles,
-  TrendingUp,
 } from "lucide-react";
 import { api } from "../api";
-import { IconBadge, QtCard, QtChip } from "../components/Ui";
+import { IconBadge, QtCard, QtChip, QtTopBar } from "../components/Ui";
 import { useApp } from "../state/AppContext";
 import {
   ACCENT_SPECS,
@@ -28,7 +27,7 @@ import {
 } from "../types";
 
 export const SettingsScreen: React.FC = () => {
-  const { settings, updateSettings, showToast, openExternal } = useApp();
+  const { back, settings, updateSettings, showToast, openExternal } = useApp();
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [updatingYt, setUpdatingYt] = useState(false);
   const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
@@ -89,9 +88,10 @@ export const SettingsScreen: React.FC = () => {
   const folderShown = settings.downloadDir || tools?.defaultDownloadDir || "Downloads\\QuickTube";
 
   return (
-    <div className="h-full overflow-y-auto px-5 py-6">
-      <div className="max-w-[760px] mx-auto space-y-6 pb-12">
-        <h1 className="text-2xl font-extrabold px-1">Settings</h1>
+    <div className="flex flex-col h-full w-full overflow-hidden">
+      <QtTopBar title="Settings" onBack={back} />
+      <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="max-w-[760px] mx-auto space-y-6 pb-12">
 
         {/* Appearance */}
         <section>
@@ -242,18 +242,10 @@ export const SettingsScreen: React.FC = () => {
           </QtCard>
         </section>
 
-        {/* Discovery & Player */}
+        {/* Player */}
         <section>
-          <GroupTitle title="Discovery & Player" />
+          <GroupTitle title="Player" />
           <QtCard>
-            <SwitchRow
-              icon={<TrendingUp className="w-5 h-5" />}
-              title="Recommended on Home"
-              subtitle='Show the "Recommended for you" carousel on the Search tab'
-              checked={settings.showTrending}
-              onChange={(v) => updateSettings({ showTrending: v })}
-            />
-            <RowDivider />
             <SwitchRow
               icon={<History className="w-5 h-5" />}
               title="Keep watch history & resume"
@@ -352,6 +344,7 @@ export const SettingsScreen: React.FC = () => {
             />
           </QtCard>
         </section>
+      </div>
       </div>
     </div>
   );

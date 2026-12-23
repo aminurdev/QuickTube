@@ -379,54 +379,62 @@ export const ListPageScreen: React.FC<{ url: string; isChannel: boolean }> = ({
         </div>
       )}
 
-      {/* Batch Quality Picker Modal */}
+      {/* Batch Quality Picker Bottom Sheet */}
       {qualityPicker && (
         <div
           onClick={() => setQualityPicker(null)}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="qt-backdrop-in fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end justify-center px-0 sm:px-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[var(--surface-low)] border border-[var(--outline-variant)] p-5 shadow-2xl"
+            className="qt-sheet-in w-full max-w-[540px] rounded-t-[28px] bg-[var(--surface-low)] border-t border-x border-[var(--outline-variant)]/80 shadow-[0_-12px_40px_rgba(0,0,0,0.45)] pb-5"
           >
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="text-base font-bold">
-                Download {qualityPicker.length} {qualityPicker.length === 1 ? "video" : "videos"} as
-              </h3>
-              <button onClick={() => setQualityPicker(null)}>
-                <X className="w-4 h-4 text-[var(--on-surface-variant)]" />
-              </button>
+            <div
+              onClick={() => setQualityPicker(null)}
+              className="flex justify-center pt-3 pb-2 cursor-pointer"
+            >
+              <div className="w-9 h-1 rounded-full bg-[var(--on-surface-variant)]/40" />
             </div>
-            <p className="text-xs text-[var(--on-surface-variant)] mb-4">
-              Each video gets this quality, or the closest one it has.
-            </p>
-            <div className="space-y-1">
-              {BATCH_QUALITIES.map((q) => (
-                <button
-                  key={q.id}
-                  onClick={() => {
-                    api.enqueueBatchDownload(qualityPicker, q.id);
-                    setQualityPicker(null);
-                    setSelecting(false);
-                    setSelected(new Set());
-                    showToast(`Adding ${qualityPicker.length} videos to downloads…`);
-                  }}
-                  className="pressable w-full flex items-center gap-3.5 p-3 rounded-2xl hover:bg-[var(--surface-high)] text-left"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[var(--primary-container)] text-[var(--primary)] flex items-center justify-center">
-                    {q.id === "AUDIO" || q.id === "MP3" ? (
-                      <Music className="w-4 h-4" />
-                    ) : (
-                      <Film className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold">{q.label}</p>
-                    <p className="text-xs text-[var(--on-surface-variant)]">{q.hint}</p>
-                  </div>
-                  <Download className="w-4 h-4 text-[var(--on-surface-variant)]" />
+            <div className="px-5">
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="text-base font-bold">
+                  Download {qualityPicker.length} {qualityPicker.length === 1 ? "video" : "videos"} as
+                </h3>
+                <button onClick={() => setQualityPicker(null)}>
+                  <X className="w-4 h-4 text-[var(--on-surface-variant)]" />
                 </button>
-              ))}
+              </div>
+              <p className="text-xs text-[var(--on-surface-variant)] mb-3">
+                Each video gets this quality, or the closest one it has.
+              </p>
+              <div className="space-y-1">
+                {BATCH_QUALITIES.map((q) => (
+                  <button
+                    key={q.id}
+                    onClick={() => {
+                      api.enqueueBatchDownload(qualityPicker, q.id);
+                      setQualityPicker(null);
+                      setSelecting(false);
+                      setSelected(new Set());
+                      showToast(`Adding ${qualityPicker.length} videos to downloads…`);
+                    }}
+                    className="pressable w-full flex items-center gap-3.5 p-3 rounded-2xl hover:bg-[var(--surface-high)] text-left"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[var(--primary-container)] text-[var(--primary)] flex items-center justify-center">
+                      {q.id === "AUDIO" || q.id === "MP3" ? (
+                        <Music className="w-4 h-4" />
+                      ) : (
+                        <Film className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="flex-1">
+                      <p className="text-sm font-semibold">{q.label}</p>
+                      <p className="text-xs text-[var(--on-surface-variant)]">{q.hint}</p>
+                    </div>
+                    <Download className="w-4 h-4 text-[var(--on-surface-variant)]" />
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>

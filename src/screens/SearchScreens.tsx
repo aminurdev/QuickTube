@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import { api, looksLikeUrl, normalizeUrl } from "../api";
 import {
-  BrandTile,
   EmptyBox,
   ErrorBox,
   FeedSkeleton,
@@ -34,16 +33,8 @@ const HOT_SEARCHES = [
   "Taylor Swift",
 ];
 
-const QUICK_SITES = [
-  { name: "YouTube", url: "quicktube://youtube" },
-  { name: "Instagram", url: "https://www.instagram.com/" },
-  { name: "Facebook", url: "https://www.facebook.com/" },
-  { name: "TikTok", url: "https://www.tiktok.com/" },
-  { name: "Twitter/X", url: "https://x.com/" },
-];
-
 export const SearchScreen: React.FC<{ initial?: string }> = ({ initial = "" }) => {
-  const { back, replace, navigate, openUrl, downloadUrl } = useApp();
+  const { back, replace, downloadUrl } = useApp();
   const [text, setText] = useState(initial);
   const [recent, setRecent] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -207,30 +198,6 @@ export const SearchScreen: React.FC<{ initial?: string }> = ({ initial = "" }) =
                       onClick={() => submit(h)}
                       icon={i < 3 ? <TrendingUp className="w-3.5 h-3.5 text-[var(--primary)]" /> : undefined}
                     />
-                  ))}
-                </div>
-              </section>
-
-              <section>
-                <div className="flex items-center justify-between px-2 mb-2.5">
-                  <h3 className="text-sm font-bold text-[var(--on-surface-variant)]">View sites</h3>
-                  <button
-                    onClick={() => navigate({ name: "sites" })}
-                    className="pressable text-xs font-semibold text-[var(--primary)] px-2 py-1"
-                  >
-                    View all
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2 px-2">
-                  {QUICK_SITES.map((s) => (
-                    <button
-                      key={s.name}
-                      onClick={() => openUrl(s.url)}
-                      className="pressable inline-flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-full bg-[var(--surface-high)] hover:bg-[var(--surface-highest)]"
-                    >
-                      <BrandTile name={s.name} size={26} />
-                      <span className="text-xs font-semibold">{s.name}</span>
-                    </button>
                   ))}
                 </div>
               </section>

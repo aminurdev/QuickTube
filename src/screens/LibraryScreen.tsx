@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FolderOpen,
   Link as LinkIcon,
+  ListChecks,
   MoreVertical,
   Music,
   Pause,
@@ -14,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, formatBytes, formatDuration, formatSpeed } from "../api";
-import { Badge, ConfirmDialog, EmptyBox, QtChip, Thumbnail } from "../components/Ui";
+import { Badge, ConfirmDialog, EmptyBox, QtChip, QtTopBar, Thumbnail } from "../components/Ui";
 import { useApp } from "../state/AppContext";
 import type { DownloadTask } from "../types";
 
@@ -29,7 +30,7 @@ const FILTERS: { id: LibFilter; label: string }[] = [
 ];
 
 export const LibraryScreen: React.FC = () => {
-  const { downloads, speeds, playLocalTask, openUrl, showToast, settings } = useApp();
+  const { back, openBulkSheet, downloads, speeds, playLocalTask, openUrl, showToast, settings } = useApp();
   const [filter, setFilter] = useState<LibFilter>("ALL");
   const [menuId, setMenuId] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DownloadTask | null>(null);
@@ -87,36 +88,48 @@ export const LibraryScreen: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden" onClick={() => setMenuId(null)}>
-      <header className="shrink-0 flex items-center gap-2 px-6 pt-5 pb-2">
-        <h1 className="text-2xl font-extrabold flex-1">Library</h1>
-        {activeCount > 0 && (
-          <button
-            onClick={() => api.pauseAllDownloads()}
-            title="Pause all"
-            className="pressable w-10 h-10 rounded-full bg-[var(--surface-high)] hover:bg-[var(--surface-highest)] flex items-center justify-center"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
-        )}
-        {resumableCount > 0 && (
-          <button
-            onClick={() => api.resumeAllDownloads()}
-            title="Resume all"
-            className="pressable w-10 h-10 rounded-full bg-[var(--surface-high)] hover:bg-[var(--surface-highest)] flex items-center justify-center"
-          >
-            <Play className="w-4 h-4" />
-          </button>
-        )}
-        <button
-          onClick={openFolder}
-          title="Open download folder"
-          className="pressable w-10 h-10 rounded-full bg-[var(--surface-high)] hover:bg-[var(--surface-highest)] flex items-center justify-center"
-        >
-          <FolderOpen className="w-4 h-4" />
-        </button>
-      </header>
+      <QtTopBar
+        title="Library"
+        onBack={back}
+        actions={
+          <>
+            <button
+              onClick={() => openBulkSheet()}
+              title="Bulk download"
+              className="pressable w-9 h-9 rounded-full hover:bg-[var(--surface-high)] flex items-center justify-center"
+            >
+              <ListChecks className="w-4 h-4" />
+            </button>
+            {activeCount > 0 && (
+              <button
+                onClick={() => api.pauseAllDownloads()}
+                title="Pause all"
+                className="pressable w-9 h-9 rounded-full hover:bg-[var(--surface-high)] flex items-center justify-center"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
+            )}
+            {resumableCount > 0 && (
+              <button
+                onClick={() => api.resumeAllDownloads()}
+                title="Resume all"
+                className="pressable w-9 h-9 rounded-full hover:bg-[var(--surface-high)] flex items-center justify-center"
+              >
+                <Play className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={openFolder}
+              title="Open download folder"
+              className="pressable w-9 h-9 rounded-full hover:bg-[var(--surface-high)] flex items-center justify-center"
+            >
+              <FolderOpen className="w-4 h-4" />
+            </button>
+          </>
+        }
+      />
 
-      <div className="shrink-0 flex items-center gap-2 px-6 py-2 overflow-x-auto no-scrollbar border-b border-[var(--outline-variant)]/30">
+      <div className="shrink-0 flex items-center gap-2 px-5 py-2.5 overflow-x-auto no-scrollbar border-b border-[var(--outline-variant)]/30">
         {FILTERS.map((f) => (
           <QtChip key={f.id} label={f.label} selected={filter === f.id} onClick={() => setFilter(f.id)} />
         ))}

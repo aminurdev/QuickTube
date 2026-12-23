@@ -530,7 +530,7 @@ export const LocalPlaylistsScreen: React.FC<{ music: boolean }> = ({ music }) =>
 };
 
 export const LocalPlaylistDetailScreen: React.FC<{ id: number }> = ({ id }) => {
-  const { back, navigate, openItem, playMusicQueue, setVideoQueue, showToast } = useApp();
+  const { back, openBulkSheet, openItem, playMusicQueue, setVideoQueue, showToast } = useApp();
   const [playlist, setPlaylist] = useState<LocalPlaylist | null>(null);
   const [entries, setEntries] = useState<LocalPlaylistEntry[]>([]);
   const [renaming, setRenaming] = useState(false);
@@ -633,8 +633,7 @@ export const LocalPlaylistDetailScreen: React.FC<{ id: number }> = ({ id }) => {
               <PillButton
                 label="Download all"
                 onClick={() =>
-                  navigate({
-                    name: "bulk",
+                  openBulkSheet({
                     initialText: items.map((i) => i.url).join("\n"),
                     initialName: playlist.name,
                   })

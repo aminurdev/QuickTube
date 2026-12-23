@@ -38,6 +38,12 @@ export interface SheetRequest {
   preview?: Partial<MediaItem>;
 }
 
+export interface BulkSheetRequest {
+  initialText?: string;
+  initialName?: string;
+  jobId?: number;
+}
+
 interface ToastMsg {
   id: number;
   text: string;
@@ -70,6 +76,11 @@ interface AppContextValue {
   sheet: SheetRequest | null;
   openSheet: (url: string, preview?: Partial<MediaItem>) => void;
   closeSheet: () => void;
+
+  // Bulk download bottom sheet
+  bulkSheet: BulkSheetRequest | null;
+  openBulkSheet: (req?: BulkSheetRequest) => void;
+  closeBulkSheet: () => void;
 
   // Downloads & speeds
   downloads: DownloadTask[];
@@ -142,6 +153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const toastTimer = useRef<number | null>(null);
   const [sheet, setSheet] = useState<SheetRequest | null>(null);
+  const [bulkSheet, setBulkSheet] = useState<BulkSheetRequest | null>(null);
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
   const [speeds, setSpeeds] = useState<Record<number, number>>({});
   const [batchProgress, setBatchProgress] = useState<BatchProgress>({
@@ -303,7 +315,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const selectRootTab = useCallback((tab: "home" | "library" | "settings") => {
-    setStack([{ name: tab }]);
+    if (tab === "home") {
+      setStack([{ name: "home" }]);
+    } else {
+      setStack([{ name: "home" }, { name: tab }]);
+    }
   }, []);
 
   const openSheet = useCallback((url: string, preview?: Partial<MediaItem>) => {
@@ -311,6 +327,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const closeSheet = useCallback(() => setSheet(null), []);
+
+  const openBulkSheet = useCallback((req?: BulkSheetRequest) => {
+    setBulkSheet(req ?? {});
+  }, []);
+
+  const closeBulkSheet = useCallback(() => setBulkSheet(null), []);
 
   const openExternal = useCallback(
     (url: string, withHint = false) => {
@@ -762,7 +784,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
         e.preventDefault();
-        navigate({ name: "search" });
+        setStack([{ name: "home" }]);
         return;
       }
       if (e.key === "Escape") {
@@ -772,6 +794,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else if (sheet) {
           e.preventDefault();
           setSheet(null);
+        } else if (bulkSheet) {
+          e.preventDefault();
+          setBulkSheet(null);
         } else if (canGoBack) {
           e.preventDefault();
           back();
@@ -780,7 +805,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [back, canGoBack, fullscreen, navigate, setFullscreen, sheet]);
+  }, [back, bulkSheet, canGoBack, fullscreen, navigate, setFullscreen, sheet]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -804,6 +829,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sheet,
       openSheet,
       closeSheet,
+      bulkSheet,
+      openBulkSheet,
+      closeBulkSheet,
       downloads,
       speeds,
       refreshDownloads,
@@ -858,6 +886,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sheet,
       openSheet,
       closeSheet,
+      bulkSheet,
+      openBulkSheet,
+      closeBulkSheet,
       downloads,
       speeds,
       refreshDownloads,
