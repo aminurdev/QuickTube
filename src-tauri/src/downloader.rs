@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::process::Command;
 use tauri::async_runtime::JoinHandle;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024; // 4 MB chunks (avoids YouTube CDN throttling)
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -197,14 +198,25 @@ impl DownloadEngine {
         self.emit_updated();
     }
 
-    pub async fn enqueue(self: &Arc<Self>, req: DownloadRequest) -> Result<i64, String> {
+    pub async fn enqueue(self: &Arc<Self>, mut req: DownloadRequest) -> Result<i64, String> {
         let id = {
             let _guard = self.name_lock.lock().await;
             let settings = self.db.load_settings();
-            let root = if settings.download_dir.trim().is_empty() {
-                paths::default_download_dir()
-            } else {
+            let is_audio = req.extract_audio || req.mime_type.starts_with("audio/");
+            let root = if let Some(td) = req.target_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                PathBuf::from(td)
+            } else if is_audio {
+                if !settings.audio_download_dir.trim().is_empty() {
+                    PathBuf::from(&settings.audio_download_dir)
+                } else if !settings.download_dir.trim().is_empty() {
+                    PathBuf::from(&settings.download_dir)
+                } else {
+                    paths::default_audio_download_dir()
+                }
+            } else if !settings.download_dir.trim().is_empty() {
                 PathBuf::from(&settings.download_dir)
+            } else {
+                paths::default_download_dir()
             };
             let _ = std::fs::create_dir_all(&root);
             let dir = match &req.folder {
@@ -216,28 +228,38 @@ impl DownloadEngine {
                 _ => root,
             };
 
-            let base = paths::safe_filename(&req.title, 100);
-            let suffix = req
-                .quality
-                .as_deref()
-                .filter(|q| !q.is_empty())
-                .map(|q| format!(" ({})", q))
-                .unwrap_or_default();
             let ext = if req.ext.trim().is_empty() {
                 "mp4"
             } else {
                 req.ext.trim()
             };
 
-            let mut file = dir.join(format!("{}.{}", paths::branded_filename(&format!("{}{}", base, suffix)), ext));
+            let stem_base = if let Some(custom) = req.custom_filename.as_deref().filter(|s| !s.trim().is_empty()) {
+                paths::safe_filename(custom, 140)
+            } else {
+                let base = paths::safe_filename(&req.title, 120);
+                base
+            };
+
+            let mut file = dir.join(format!("{}.{}", stem_base, ext));
             let mut n = 1;
             while file.exists() || self.db.count_with_path(&file.to_string_lossy()) > 0 {
-                file = dir.join(format!(
-                    "{}.{}",
-                    paths::branded_filename(&format!("{}{} ({})", base, suffix, n)),
-                    ext
-                ));
+                file = dir.join(format!("{} ({}).{}", stem_base, n, ext));
                 n += 1;
+            }
+
+            // Persist optional ID3/media tags in headers map (stripped before HTTP requests)
+            if let Some(a) = req.artist.as_deref().filter(|s| !s.trim().is_empty()) {
+                req.headers.insert("x-qt-tag-artist".to_string(), a.trim().to_string());
+            }
+            if let Some(a) = req.album.as_deref().filter(|s| !s.trim().is_empty()) {
+                req.headers.insert("x-qt-tag-album".to_string(), a.trim().to_string());
+            }
+            if let Some(y) = req.year.as_deref().filter(|s| !s.trim().is_empty()) {
+                req.headers.insert("x-qt-tag-year".to_string(), y.trim().to_string());
+            }
+            if let Some(t) = req.track_number.filter(|&v| v > 0) {
+                req.headers.insert("x-qt-tag-track".to_string(), t.to_string());
             }
 
             let source_host = paths::url_host(req.page_url.as_deref().unwrap_or(&req.url));
@@ -319,6 +341,22 @@ impl DownloadEngine {
             }
         }
         self.emit_speeds();
+        self.emit_updated();
+    }
+
+    /// MediaHuman "Stop waiting": pauses queued items while letting active downloads finish.
+    pub async fn stop_waiting(self: &Arc<Self>) {
+        if let Ok(waiting) = self
+            .db
+            .downloads_by_status(&[DownloadStatus::Queued, DownloadStatus::WaitingNetwork])
+        {
+            for t in waiting {
+                if !self.jobs.lock().unwrap().contains_key(&t.id) {
+                    self.db
+                        .update_download_status(t.id, DownloadStatus::Paused, None);
+                }
+            }
+        }
         self.emit_updated();
     }
 
@@ -807,7 +845,12 @@ impl DownloadEngine {
         if total > 0 {
             total_out.store(total as i64, Ordering::Relaxed);
         }
-        let speed_limit_kbps = self.db.load_settings().speed_limit_kbps.max(0) as u64;
+        let st = self.db.load_settings();
+        let speed_limit_kbps = if st.speed_limit_enabled {
+            st.speed_limit_kbps.max(0) as u64
+        } else {
+            0
+        };
 
         if total > 0 && supports_ranges {
             let num_chunks = ((total + CHUNK_SIZE - 1) / CHUNK_SIZE) as usize;
@@ -1034,7 +1077,7 @@ impl DownloadEngine {
         let out = part_path(task.id, &format!("out.{}", ext));
         let _ = std::fs::remove_file(&out);
 
-        let meta = vec![
+        let mut meta = vec![
             "-metadata".to_string(),
             format!("title={}", task.title),
             "-metadata".to_string(),
@@ -1042,6 +1085,22 @@ impl DownloadEngine {
             "-metadata".to_string(),
             format!("encoder={}", paths::BRANDING_ENCODER),
         ];
+        if let Some(a) = task.headers.get("x-qt-tag-artist").filter(|s| !s.is_empty()) {
+            meta.push("-metadata".to_string());
+            meta.push(format!("artist={}", a));
+        }
+        if let Some(a) = task.headers.get("x-qt-tag-album").filter(|s| !s.is_empty()) {
+            meta.push("-metadata".to_string());
+            meta.push(format!("album={}", a));
+        }
+        if let Some(y) = task.headers.get("x-qt-tag-year").filter(|s| !s.is_empty()) {
+            meta.push("-metadata".to_string());
+            meta.push(format!("date={}", y));
+        }
+        if let Some(t) = task.headers.get("x-qt-tag-track").filter(|s| !s.is_empty()) {
+            meta.push("-metadata".to_string());
+            meta.push(format!("track={}", t));
+        }
 
         let needs_audio_convert = matches!(ext.as_str(), "mp3" | "aac" | "opus" | "ogg" | "flac" | "wav")
             && (task.extract_audio || ext != "m4a" || task.content_type != ContentType::Audio);
@@ -1183,6 +1242,9 @@ fn apply_headers(
 ) -> reqwest::RequestBuilder {
     let mut has_ua = false;
     for (k, v) in headers {
+        if k.starts_with("x-qt-tag-") {
+            continue;
+        }
         if k.eq_ignore_ascii_case("user-agent") {
             has_ua = true;
         }
@@ -1382,7 +1444,7 @@ fn ffmpeg_input_args(url: &str, headers: &HashMap<String, String>) -> Vec<String
     args.push(ua.into());
     let extra: String = headers
         .iter()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent"))
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent") && !k.starts_with("x-qt-tag-"))
         .map(|(k, v)| format!("{}: {}\r\n", k, v))
         .collect();
     if !extra.is_empty() {
@@ -1400,8 +1462,11 @@ async fn run_ffmpeg(args: &[String]) -> Result<(), String> {
     })?;
     let mut cmd = Command::new(bin);
     cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"])
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW);
+        .args(args);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     let out = cmd
         .output()
         .await
@@ -1513,6 +1578,12 @@ fn option_to_request(
         clip_end_ms: 0,
         folder,
         start_after: 0,
+        artist: None,
+        album: None,
+        year: None,
+        track_number: None,
+        custom_filename: None,
+        target_dir: None,
     }
 }
 

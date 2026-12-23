@@ -6,9 +6,22 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const YTDLP_WIN_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
 const FFMPEG_WIN_RELEASE: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+
+#[inline]
+fn apply_no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
 
 struct CachedExtract {
     fetched_at: i64,
@@ -32,12 +45,10 @@ impl YtDlpEngine {
 
     pub async fn ytdlp_version(&self) -> Option<String> {
         let bin = paths::resolve_ytdlp()?;
-        let out = Command::new(bin)
-            .arg("--version")
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .await
-            .ok()?;
+        let mut cmd = Command::new(bin);
+        cmd.arg("--version");
+        apply_no_window(&mut cmd);
+        let out = cmd.output().await.ok()?;
         if out.status.success() {
             Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
         } else {
@@ -47,12 +58,10 @@ impl YtDlpEngine {
 
     pub async fn ffmpeg_version(&self) -> Option<String> {
         let bin = paths::resolve_ffmpeg()?;
-        let out = Command::new(bin)
-            .arg("-version")
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .await
-            .ok()?;
+        let mut cmd = Command::new(bin);
+        cmd.arg("-version");
+        apply_no_window(&mut cmd);
+        let out = cmd.output().await.ok()?;
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             let first = text.lines().next().unwrap_or("");
@@ -168,17 +177,18 @@ impl YtDlpEngine {
             }
         };
 
-        let out = Command::new(&bin)
-            .args([
-                "--dump-single-json",
-                "--no-playlist",
-                "--no-warnings",
-                "--no-check-certificates",
-                "--socket-timeout",
-                "20",
-                &key,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
+        let mut cmd = Command::new(&bin);
+        cmd.args([
+            "--dump-single-json",
+            "--no-playlist",
+            "--no-warnings",
+            "--no-check-certificates",
+            "--socket-timeout",
+            "20",
+            &key,
+        ]);
+        apply_no_window(&mut cmd);
+        let out = cmd
             .output()
             .await
             .map_err(|e| format!("Failed to run yt-dlp: {}", e))?;
@@ -225,18 +235,19 @@ impl YtDlpEngine {
             Some(b) => b,
             None => {
                 self.update_ytdlp().await?;
-                paths::resolve_ytdlp().ok_or_else(|| "yt-dlp.exe not available".to_string())?
+                paths::resolve_ytdlp().ok_or_else(|| "yt-dlp not available".to_string())?
             }
         };
-        let out = Command::new(&bin)
-            .args([
-                "--flat-playlist",
-                "--dump-single-json",
-                "--no-warnings",
-                "--no-check-certificates",
-                url,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
+        let mut cmd = Command::new(&bin);
+        cmd.args([
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            "--no-check-certificates",
+            url,
+        ]);
+        apply_no_window(&mut cmd);
+        let out = cmd
             .output()
             .await
             .map_err(|e| format!("Failed to run yt-dlp: {}", e))?;
@@ -707,6 +718,7 @@ fn with_mp3_formats(mut audio: Vec<DownloadOption>, duration_sec: i64) -> Vec<Do
 
     let mut extra = vec![
         make(&best, &format!("mp3-320-{}", best.id), "mp3", "audio/mpeg", "MP3 (320K)", "Best MP3 quality", 320),
+        make(&best, &format!("mp3-256-{}", best.id), "mp3", "audio/mpeg", "MP3 (256K)", "High MP3 quality", 256),
         make(&best, &format!("mp3-128-{}", best.id), "mp3", "audio/mpeg", "MP3 (128K)", "Smallest MP3", 128),
     ];
     if let Some(m4a) = audio.iter().find(|a| a.ext == "m4a") {

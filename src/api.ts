@@ -18,6 +18,8 @@ import type {
   Site,
   Subscription,
   ToolsStatus,
+  TrackedSource,
+  TrackedSourceInput,
   VideoDetails,
 } from "./types";
 
@@ -31,6 +33,11 @@ export const api = {
   showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
   openWithSystem: (path: string) => invoke<void>("open_with_system", { path }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  writeTextFile: (path: string, contents: string) =>
+    invoke<void>("write_text_file", { path, contents }),
+  checkFileExists: (path: string) => invoke<boolean>("check_file_exists", { path }),
+  performAfterDownloadAction: (action: string) =>
+    invoke<void>("perform_after_download_action", { action }),
 
   // Media proxy
   registerStreamUrl: (url: string, headers: Record<string, string>, mime?: string | null) =>
@@ -64,6 +71,7 @@ export const api = {
   resumeDownload: (id: number) => invoke<void>("resume_download", { id }),
   pauseAllDownloads: () => invoke<void>("pause_all_downloads"),
   resumeAllDownloads: () => invoke<void>("resume_all_downloads"),
+  stopWaitingDownloads: () => invoke<void>("stop_waiting_downloads"),
   removeDownloads: (ids: number[], deleteFile = false) =>
     invoke<void>("remove_downloads", { ids, deleteFile }),
   saveDownloadPosition: (id: number, positionMs: number) =>
@@ -71,6 +79,25 @@ export const api = {
   enqueueBatchDownload: (items: MediaItem[], quality: string) =>
     invoke<void>("enqueue_batch_download", { items, quality }),
   getBatchProgress: () => invoke<BatchProgress>("get_batch_progress"),
+
+  // Download History
+  listDownloadHistory: () => invoke<DownloadTask[]>("list_download_history"),
+  clearDownloadHistory: () => invoke<void>("clear_download_history"),
+
+  // Tracking (Channels & Playlists)
+  listTrackedSources: () => invoke<TrackedSource[]>("list_tracked_sources"),
+  addTrackedSource: (input: TrackedSourceInput) =>
+    invoke<TrackedSource>("add_tracked_source", { input }),
+  updateTrackedSource: (
+    id: number,
+    autoAdd: boolean,
+    saveAsAudio: boolean,
+    subfolder: string,
+    intervalMin: number,
+  ) => invoke<void>("update_tracked_source", { id, autoAdd, saveAsAudio, subfolder, intervalMin }),
+  deleteTrackedSource: (id: number) => invoke<void>("delete_tracked_source", { id }),
+  clearTrackedNewItems: (id: number) => invoke<void>("clear_tracked_new_items", { id }),
+  checkTrackedSource: (id: number) => invoke<TrackedSource>("check_tracked_source", { id }),
 
   // Bulk
   listBulkJobs: () => invoke<BulkJob[]>("list_bulk_jobs"),

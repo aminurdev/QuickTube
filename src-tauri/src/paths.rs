@@ -35,7 +35,18 @@ pub fn parts_dir() -> PathBuf {
 }
 
 pub fn default_download_dir() -> PathBuf {
-    let base = dirs::download_dir().unwrap_or_else(|| app_data_dir().join("Downloads"));
+    let base = dirs::video_dir()
+        .or_else(dirs::download_dir)
+        .unwrap_or_else(|| app_data_dir().join("Downloads"));
+    let dir = base.join("QuickTube");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn default_audio_download_dir() -> PathBuf {
+    let base = dirs::audio_dir()
+        .or_else(dirs::download_dir)
+        .unwrap_or_else(|| app_data_dir().join("Music"));
     let dir = base.join("QuickTube");
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -50,11 +61,25 @@ pub fn settings_path() -> PathBuf {
 }
 
 pub fn ytdlp_own_path() -> PathBuf {
-    bin_dir().join("yt-dlp.exe")
+    #[cfg(windows)]
+    {
+        bin_dir().join("yt-dlp.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        bin_dir().join("yt-dlp")
+    }
 }
 
 pub fn ffmpeg_own_path() -> PathBuf {
-    bin_dir().join("ffmpeg.exe")
+    #[cfg(windows)]
+    {
+        bin_dir().join("ffmpeg.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        bin_dir().join("ffmpeg")
+    }
 }
 
 pub fn find_in_path(exe: &str) -> Option<PathBuf> {
@@ -73,7 +98,14 @@ pub fn resolve_ytdlp() -> Option<PathBuf> {
     if own.is_file() {
         return Some(own);
     }
-    find_in_path("yt-dlp.exe")
+    #[cfg(windows)]
+    {
+        find_in_path("yt-dlp.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        find_in_path("yt-dlp")
+    }
 }
 
 pub fn resolve_ffmpeg() -> Option<PathBuf> {
@@ -82,29 +114,40 @@ pub fn resolve_ffmpeg() -> Option<PathBuf> {
             return Some(bundled.clone());
         }
     }
-    // Check beside the running executable (bundled resources)
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for rel in ["resources/ffmpeg.exe", "ffmpeg.exe"] {
-                let candidate = dir.join(rel);
-                if candidate.is_file() {
-                    return Some(candidate);
+    #[cfg(windows)]
+    {
+        // Check beside the running executable (bundled resources)
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                for rel in ["resources/ffmpeg.exe", "ffmpeg.exe"] {
+                    let candidate = dir.join(rel);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
                 }
             }
         }
+        // Dev fallback: src-tauri/resources/ffmpeg.exe
+        let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("ffmpeg.exe");
+        if dev_path.is_file() {
+            return Some(dev_path);
+        }
+        let own = ffmpeg_own_path();
+        if own.is_file() {
+            return Some(own);
+        }
+        find_in_path("ffmpeg.exe")
     }
-    // Dev fallback: src-tauri/resources/ffmpeg.exe
-    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
-        .join("ffmpeg.exe");
-    if dev_path.is_file() {
-        return Some(dev_path);
+    #[cfg(not(windows))]
+    {
+        let own = ffmpeg_own_path();
+        if own.is_file() {
+            return Some(own);
+        }
+        find_in_path("ffmpeg")
     }
-    let own = ffmpeg_own_path();
-    if own.is_file() {
-        return Some(own);
-    }
-    find_in_path("ffmpeg.exe")
 }
 
 pub fn safe_filename(input: &str, max_len: usize) -> String {
@@ -136,6 +179,7 @@ pub fn safe_filename(input: &str, max_len: usize) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn branded_filename(base: &str) -> String {
     if base.ends_with(BRANDING_FILE_SUFFIX) {
         base.to_string()

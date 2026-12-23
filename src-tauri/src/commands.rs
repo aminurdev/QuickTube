@@ -6,10 +6,12 @@ use crate::paths;
 use crate::yt_innertube::InnertubeClient;
 use crate::ytdlp::YtDlpEngine;
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, State};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub struct AppState {
@@ -44,6 +46,7 @@ pub async fn get_tools_status(state: State<'_, AppState>) -> Result<ToolsStatus,
         ytdlp_path: paths::resolve_ytdlp().map(|p| p.to_string_lossy().to_string()),
         app_data_dir: paths::app_data_dir().to_string_lossy().to_string(),
         default_download_dir: paths::default_download_dir().to_string_lossy().to_string(),
+        default_audio_download_dir: paths::default_audio_download_dir().to_string_lossy().to_string(),
         proxy_port: state.proxy_port,
     })
 }
@@ -61,12 +64,44 @@ pub async fn install_ffmpeg(state: State<'_, AppState>) -> Result<String, String
 #[tauri::command]
 pub fn show_in_folder(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
-    if p.is_file() {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path))
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    } else {
+    #[cfg(windows)]
+    {
+        if p.is_file() {
+            std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{}", path))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            let dir = if p.is_dir() {
+                p.to_path_buf()
+            } else {
+                p.parent()
+                    .map(|x| x.to_path_buf())
+                    .unwrap_or_else(paths::default_download_dir)
+            };
+            std::process::Command::new("explorer.exe")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if p.is_file() {
+            std::process::Command::new("open")
+                .args(["-R", &path])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            let dir = if p.is_dir() { p.to_path_buf() } else { paths::default_download_dir() };
+            std::process::Command::new("open")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
         let dir = if p.is_dir() {
             p.to_path_buf()
         } else {
@@ -74,7 +109,7 @@ pub fn show_in_folder(path: String) -> Result<(), String> {
                 .map(|x| x.to_path_buf())
                 .unwrap_or_else(paths::default_download_dir)
         };
-        std::process::Command::new("explorer.exe")
+        std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -84,17 +119,93 @@ pub fn show_in_folder(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_with_system(path: String) -> Result<(), String> {
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", &path])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(path, contents).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn check_file_exists(path: String) -> bool {
+    std::path::Path::new(&path).is_file()
+}
+
+#[tauri::command]
+pub fn perform_after_download_action(app: AppHandle, action: String) -> Result<(), String> {
+    match action.as_str() {
+        "QUIT" => {
+            app.exit(0);
+            Ok(())
+        }
+        "SLEEP" => {
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("pmset").arg("sleepnow").spawn();
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let _ = std::process::Command::new("systemctl").arg("suspend").spawn();
+            }
+            Ok(())
+        }
+        "SHUTDOWN" => {
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/s", "/t", "10"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("osascript")
+                    .args(["-e", "tell app \"System Events\" to shut down"])
+                    .spawn();
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let _ = std::process::Command::new("systemctl").arg("poweroff").spawn();
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 // ---------------- Media Proxy Helpers ----------------
@@ -655,4 +766,115 @@ pub fn add_site(state: State<'_, AppState>, name: String, url: String) -> Result
 #[tauri::command]
 pub fn delete_site(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     state.db.delete_site(id)
+}
+
+// ---------------- MediaHuman Parity: Stop Waiting, History, Tracking ----------------
+
+#[tauri::command]
+pub async fn stop_waiting_downloads(state: State<'_, AppState>) -> Result<(), String> {
+    state.downloads.stop_waiting().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_download_history(state: State<'_, AppState>) -> Result<Vec<DownloadTask>, String> {
+    state.db.list_download_history()
+}
+
+#[tauri::command]
+pub fn clear_download_history(state: State<'_, AppState>) -> Result<(), String> {
+    state.db.clear_download_history()
+}
+
+#[tauri::command]
+pub fn list_tracked_sources(state: State<'_, AppState>) -> Result<Vec<TrackedSource>, String> {
+    state.db.list_tracked_sources()
+}
+
+#[tauri::command]
+pub fn add_tracked_source(
+    state: State<'_, AppState>,
+    input: TrackedSourceInput,
+) -> Result<TrackedSource, String> {
+    state.db.add_tracked_source(&input)
+}
+
+#[tauri::command]
+pub fn update_tracked_source(
+    state: State<'_, AppState>,
+    id: i64,
+    auto_add: bool,
+    save_as_audio: bool,
+    subfolder: String,
+    interval_min: i32,
+) -> Result<(), String> {
+    state
+        .db
+        .update_tracked_source_options(id, auto_add, save_as_audio, &subfolder, interval_min)
+}
+
+#[tauri::command]
+pub fn delete_tracked_source(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.delete_tracked_source(id)
+}
+
+#[tauri::command]
+pub fn clear_tracked_new_items(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.clear_tracked_new_items(id)
+}
+
+#[tauri::command]
+pub async fn check_tracked_source(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<TrackedSource, String> {
+    let Some((src, known_urls)) = state.db.get_tracked_source_raw(id)? else {
+        return Err("Tracked source not found".to_string());
+    };
+    let gl = state.db.load_settings().content_region;
+    let items: Vec<MediaItem> = if src.kind == "CHANNEL" {
+        if let Ok(ch) = state.innertube.channel_details(&src.url, &gl).await {
+            ch.videos.items
+        } else {
+            state
+                .ytdlp
+                .extract_playlist_items(&src.url)
+                .await
+                .map(|(_, v)| v)
+                .unwrap_or_default()
+        }
+    } else if let Ok(pl) = state.innertube.playlist_details(&src.url, None, &gl).await {
+        pl.videos.items
+    } else {
+        state
+            .ytdlp
+            .extract_playlist_items(&src.url)
+            .await
+            .map(|(_, v)| v)
+            .unwrap_or_default()
+    };
+
+    let known_set: std::collections::HashSet<&str> = known_urls.iter().map(|s| s.as_str()).collect();
+    let mut updated_known = known_urls.clone();
+    let mut discovered: Vec<MediaItem> = src.new_items.clone();
+    let mut existing_new: std::collections::HashSet<String> =
+        discovered.iter().map(|i| i.url.clone()).collect();
+
+    for item in items {
+        if !known_set.contains(item.url.as_str()) {
+            updated_known.push(item.url.clone());
+            if existing_new.insert(item.url.clone()) {
+                discovered.push(item);
+            }
+        }
+    }
+
+    state
+        .db
+        .update_tracked_source_state(id, &updated_known, &discovered)?;
+    let (fresh, _) = state
+        .db
+        .get_tracked_source_raw(id)?
+        .ok_or_else(|| "Tracked source not found".to_string())?;
+    Ok(fresh)
 }

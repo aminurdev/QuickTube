@@ -121,26 +121,9 @@ interface AppContextValue {
   attachVideoHost: (el: HTMLDivElement | null) => void;
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
-  themeMode: "SYSTEM",
-  accent: "MINT",
-  amoled: false,
-  downloadDir: "",
-  maxTasks: 4,
-  speedLimitKbps: 0,
-  defaultQuality: "ASK",
-  saveSubtitles: true,
-  autoSubtitles: true,
-  playHistory: true,
-  resumePlayback: true,
-  playbackSpeed: 1,
-  seekStepSec: 10,
-  videoEndMode: "REPEAT_ONE",
-  autoplayNext: true,
-  sponsorBlock: true,
-  showTrending: false,
-  contentRegion: "",
-};
+import { DEFAULT_APP_SETTINGS } from "../utils/mediahuman";
+
+const DEFAULT_SETTINGS: AppSettings = DEFAULT_APP_SETTINGS;
 
 const AppContext = createContext<AppContextValue | null>(null);
 

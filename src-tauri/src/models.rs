@@ -31,14 +31,16 @@ pub enum VideoEndMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme_mode: ThemeMode,
     pub accent: ThemeAccent,
     pub amoled: bool,
     pub download_dir: String,
+    pub audio_download_dir: String,
     pub max_tasks: i32,
     pub speed_limit_kbps: i32,
+    pub speed_limit_enabled: bool,
     pub default_quality: String,
     pub save_subtitles: bool,
     pub auto_subtitles: bool,
@@ -51,20 +53,40 @@ pub struct AppSettings {
     pub sponsor_block: bool,
     pub show_trending: bool,
     pub content_region: String,
+    // MediaHuman-parity preferences
+    pub auto_paste_clipboard: bool,
+    pub auto_download: bool,
+    pub show_filter_panel: bool,
+    pub audio_only_mode: bool,
+    pub video_output_format: String,
+    pub video_quality: String,
+    pub audio_output_format: String,
+    pub audio_bitrate: i32,
+    pub video_filename_template: String,
+    pub audio_filename_template: String,
+    pub add_track_number: bool,
+    pub playlist_subfolder: bool,
+    pub skip_existing: bool,
+    pub after_download_action: String,
+    pub tracking_interval_min: i32,
+    pub tracking_auto_add: bool,
+    pub proxy_url: String,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
-            accent: ThemeAccent::Mint,
+            accent: ThemeAccent::Ocean,
             amoled: false,
             download_dir: String::new(),
+            audio_download_dir: String::new(),
             max_tasks: 4,
-            speed_limit_kbps: 0,
-            default_quality: "ASK".to_string(),
-            save_subtitles: true,
-            auto_subtitles: true,
+            speed_limit_kbps: 2048,
+            speed_limit_enabled: false,
+            default_quality: "BEST".to_string(),
+            save_subtitles: false,
+            auto_subtitles: false,
             play_history: true,
             resume_playback: true,
             playback_speed: 1.0,
@@ -74,6 +96,23 @@ impl Default for AppSettings {
             sponsor_block: true,
             show_trending: false,
             content_region: String::new(),
+            auto_paste_clipboard: false,
+            auto_download: false,
+            show_filter_panel: true,
+            audio_only_mode: false,
+            video_output_format: "ORIGINAL_MP4".to_string(),
+            video_quality: "BEST".to_string(),
+            audio_output_format: "MP3".to_string(),
+            audio_bitrate: 320,
+            video_filename_template: "{Title}".to_string(),
+            audio_filename_template: "{Artist} - {Title}".to_string(),
+            add_track_number: false,
+            playlist_subfolder: true,
+            skip_existing: true,
+            after_download_action: "NONE".to_string(),
+            tracking_interval_min: 60,
+            tracking_auto_add: false,
+            proxy_url: String::new(),
         }
     }
 }
@@ -379,6 +418,18 @@ pub struct DownloadRequest {
     pub folder: Option<String>,
     #[serde(default)]
     pub start_after: i64,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub year: Option<String>,
+    #[serde(default)]
+    pub track_number: Option<i32>,
+    #[serde(default)]
+    pub custom_filename: Option<String>,
+    #[serde(default)]
+    pub target_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -475,6 +526,7 @@ pub struct ToolsStatus {
     pub ytdlp_path: Option<String>,
     pub app_data_dir: String,
     pub default_download_dir: String,
+    pub default_audio_download_dir: String,
     pub proxy_port: u16,
 }
 
@@ -485,4 +537,37 @@ pub struct BatchProgress {
     pub added: usize,
     pub failed: usize,
     pub running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedSource {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub kind: String,
+    pub avatar: Option<String>,
+    pub auto_add: bool,
+    pub save_as_audio: bool,
+    pub subfolder: String,
+    pub interval_min: i32,
+    pub last_checked_at: i64,
+    pub known_count: i32,
+    pub new_items: Vec<MediaItem>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedSourceInput {
+    pub url: String,
+    pub title: String,
+    pub kind: String,
+    pub avatar: Option<String>,
+    pub auto_add: bool,
+    pub save_as_audio: bool,
+    pub subfolder: String,
+    pub interval_min: i32,
+    #[serde(default)]
+    pub known_urls: Vec<String>,
 }

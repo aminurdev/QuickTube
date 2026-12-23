@@ -135,6 +135,22 @@ impl Database {
                 built_in INTEGER NOT NULL DEFAULT 0,
                 position INTEGER NOT NULL DEFAULT 100
             );
+
+            CREATE TABLE IF NOT EXISTS tracked_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'CHANNEL',
+                avatar TEXT,
+                auto_add INTEGER NOT NULL DEFAULT 0,
+                save_as_audio INTEGER NOT NULL DEFAULT 0,
+                subfolder TEXT NOT NULL DEFAULT '',
+                interval_min INTEGER NOT NULL DEFAULT 60,
+                last_checked_at INTEGER NOT NULL DEFAULT 0,
+                known_urls TEXT NOT NULL DEFAULT '[]',
+                new_items TEXT NOT NULL DEFAULT '[]',
+                created_at INTEGER NOT NULL
+            );
             ",
         )
         .map_err(|e| format!("Failed to init schema: {}", e))?;
@@ -949,6 +965,180 @@ impl Database {
     pub fn delete_site(&self, id: i64) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM sites WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // ---------------- Download History ----------------
+
+    pub fn list_download_history(&self) -> Result<Vec<DownloadTask>, String> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT {} FROM downloads WHERE status = 'COMPLETED' ORDER BY completed_at DESC, created_at DESC LIMIT 1000",
+            Self::DOWNLOAD_COLS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], Self::row_to_download)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn clear_download_history(&self) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM downloads WHERE status = 'COMPLETED'", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // ---------------- Tracked Sources (Channels & Playlists) ----------------
+
+    fn row_to_tracked(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackedSource> {
+        let known_json: String = r.get(10)?;
+        let new_json: String = r.get(11)?;
+        let known: Vec<String> = serde_json::from_str(&known_json).unwrap_or_default();
+        let new_items: Vec<MediaItem> = serde_json::from_str(&new_json).unwrap_or_default();
+        Ok(TrackedSource {
+            id: r.get(0)?,
+            url: r.get(1)?,
+            title: r.get(2)?,
+            kind: r.get(3)?,
+            avatar: r.get(4)?,
+            auto_add: r.get::<_, i32>(5)? != 0,
+            save_as_audio: r.get::<_, i32>(6)? != 0,
+            subfolder: r.get(7)?,
+            interval_min: r.get(8)?,
+            last_checked_at: r.get(9)?,
+            known_count: known.len() as i32,
+            new_items,
+            created_at: r.get(12)?,
+        })
+    }
+
+    pub fn list_tracked_sources(&self) -> Result<Vec<TrackedSource>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, url, title, kind, avatar, auto_add, save_as_audio, subfolder, interval_min, last_checked_at, known_urls, new_items, created_at FROM tracked_sources ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], Self::row_to_tracked)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn get_tracked_source_raw(
+        &self,
+        id: i64,
+    ) -> Result<Option<(TrackedSource, Vec<String>)>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, url, title, kind, avatar, auto_add, save_as_audio, subfolder, interval_min, last_checked_at, known_urls, new_items, created_at FROM tracked_sources WHERE id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![id], |r| {
+                let known_json: String = r.get(10)?;
+                let known: Vec<String> = serde_json::from_str(&known_json).unwrap_or_default();
+                let src = Self::row_to_tracked(r)?;
+                Ok((src, known))
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.next().and_then(Result::ok))
+    }
+
+    pub fn add_tracked_source(&self, input: &TrackedSourceInput) -> Result<TrackedSource, String> {
+        let conn = self.conn.lock().unwrap();
+        let now = paths::now_ms();
+        let known_json = serde_json::to_string(&input.known_urls).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "INSERT INTO tracked_sources (url, title, kind, avatar, auto_add, save_as_audio, subfolder, interval_min, last_checked_at, known_urls, new_items, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '[]', ?11)
+             ON CONFLICT(url) DO UPDATE SET
+               title = excluded.title,
+               kind = excluded.kind,
+               avatar = COALESCE(excluded.avatar, tracked_sources.avatar),
+               auto_add = excluded.auto_add,
+               save_as_audio = excluded.save_as_audio,
+               subfolder = excluded.subfolder,
+               interval_min = excluded.interval_min",
+            params![
+                input.url.trim(),
+                input.title.trim(),
+                input.kind,
+                input.avatar,
+                input.auto_add as i32,
+                input.save_as_audio as i32,
+                input.subfolder.trim(),
+                input.interval_min.max(15),
+                now,
+                known_json,
+                now,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, url, title, kind, avatar, auto_add, save_as_audio, subfolder, interval_min, last_checked_at, known_urls, new_items, created_at FROM tracked_sources WHERE url = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        stmt.query_row(params![input.url.trim()], Self::row_to_tracked)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn update_tracked_source_options(
+        &self,
+        id: i64,
+        auto_add: bool,
+        save_as_audio: bool,
+        subfolder: &str,
+        interval_min: i32,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE tracked_sources SET auto_add = ?2, save_as_audio = ?3, subfolder = ?4, interval_min = ?5 WHERE id = ?1",
+            params![id, auto_add as i32, save_as_audio as i32, subfolder.trim(), interval_min.max(15)],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_tracked_source_state(
+        &self,
+        id: i64,
+        known_urls: &[String],
+        new_items: &[MediaItem],
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let known_json = serde_json::to_string(known_urls).unwrap_or_else(|_| "[]".into());
+        let new_json = serde_json::to_string(new_items).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "UPDATE tracked_sources SET last_checked_at = ?2, known_urls = ?3, new_items = ?4 WHERE id = ?1",
+            params![id, paths::now_ms(), known_json, new_json],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_tracked_new_items(&self, id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE tracked_sources SET new_items = '[]' WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_tracked_source(&self, id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM tracked_sources WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }

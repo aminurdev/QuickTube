@@ -2,13 +2,26 @@ export type ThemeMode = "SYSTEM" | "LIGHT" | "DARK";
 export type ThemeAccent = "MINT" | "OCEAN" | "VIOLET" | "SUNSET" | "ROSE" | "LIME" | "GOLD";
 export type VideoEndMode = "REPEAT_ALL" | "AUTOPLAY_OFF" | "REPEAT_ONE" | "SHUFFLE";
 
+export type VideoOutputFormat =
+  | "ORIGINAL_MP4"
+  | "ORIGINAL_WEBM"
+  | "CONVERT_MP4"
+  | "CONVERT_MKV"
+  | "CONVERT_MOV";
+
+export type AudioOutputFormat = "MP3" | "M4A" | "OPUS" | "FLAC" | "WAV";
+
+export type AfterDownloadAction = "NONE" | "SOUND" | "QUIT" | "SLEEP" | "SHUTDOWN";
+
 export interface AppSettings {
   themeMode: ThemeMode;
   accent: ThemeAccent;
   amoled: boolean;
   downloadDir: string;
+  audioDownloadDir: string;
   maxTasks: number;
   speedLimitKbps: number;
+  speedLimitEnabled: boolean;
   defaultQuality: string;
   saveSubtitles: boolean;
   autoSubtitles: boolean;
@@ -21,6 +34,24 @@ export interface AppSettings {
   sponsorBlock: boolean;
   showTrending: boolean;
   contentRegion: string;
+  // MediaHuman-parity preferences
+  autoPasteClipboard: boolean;
+  autoDownload: boolean;
+  showFilterPanel: boolean;
+  audioOnlyMode: boolean;
+  videoOutputFormat: VideoOutputFormat | string;
+  videoQuality: string;
+  audioOutputFormat: AudioOutputFormat | string;
+  audioBitrate: number;
+  videoFilenameTemplate: string;
+  audioFilenameTemplate: string;
+  addTrackNumber: boolean;
+  playlistSubfolder: boolean;
+  skipExisting: boolean;
+  afterDownloadAction: AfterDownloadAction | string;
+  trackingIntervalMin: number;
+  trackingAutoAdd: boolean;
+  proxyUrl: string;
 }
 
 export type ItemKind = "VIDEO" | "CHANNEL" | "PLAYLIST";
@@ -185,6 +216,12 @@ export interface DownloadRequest {
   clipEndMs: number;
   folder: string | null;
   startAfter: number;
+  artist?: string | null;
+  album?: string | null;
+  year?: string | null;
+  trackNumber?: number | null;
+  customFilename?: string | null;
+  targetDir?: string | null;
 }
 
 export interface Subscription {
@@ -263,6 +300,7 @@ export interface ToolsStatus {
   ytdlpPath: string | null;
   appDataDir: string;
   defaultDownloadDir: string;
+  defaultAudioDownloadDir: string;
   proxyPort: number;
 }
 
@@ -271,6 +309,87 @@ export interface BatchProgress {
   added: number;
   failed: number;
   running: boolean;
+}
+
+export interface TrackedSource {
+  id: number;
+  url: string;
+  title: string;
+  kind: "CHANNEL" | "PLAYLIST" | string;
+  avatar: string | null;
+  autoAdd: boolean;
+  saveAsAudio: boolean;
+  subfolder: string;
+  intervalMin: number;
+  lastCheckedAt: number;
+  knownCount: number;
+  newItems: MediaItem[];
+  createdAt: number;
+}
+
+export interface TrackedSourceInput {
+  url: string;
+  title: string;
+  kind: string;
+  avatar: string | null;
+  autoAdd: boolean;
+  saveAsAudio: boolean;
+  subfolder: string;
+  intervalMin: number;
+  knownUrls: string[];
+}
+
+export type QueueFilterTab = "ALL" | "WAITING" | "DOWNLOADING" | "COMPLETED" | "EXISTS" | "FAILED";
+
+export type QueueItemState =
+  | "LOADING"
+  | "READY"
+  | "QUEUED"
+  | "DOWNLOADING"
+  | "MERGING"
+  | "PAUSED"
+  | "COMPLETED"
+  | "EXISTS"
+  | "FAILED";
+
+export interface QueueItem {
+  uid: string;
+  url: string;
+  sourceHost: string;
+  state: QueueItemState;
+  title: string;
+  artist: string;
+  album: string;
+  year: string;
+  trackNumber: number | null;
+  thumbnail: string | null;
+  durationSec: number;
+  audioOnly: boolean;
+  selectedOptionId: string | null;
+  videoFormatOverride?: VideoOutputFormat | null;
+  audioFormatOverride?: AudioOutputFormat | null;
+  audioBitrateOverride?: number | null;
+  details: VideoDetails | null;
+  error: string | null;
+  // Playlist & Chapter metadata
+  playlistId: string | null;
+  playlistUrl: string | null;
+  playlistTitle: string | null;
+  fromPlaylist: boolean;
+  chapterIndex: number | null; // 1-based when split by chapters
+  chapterTotal: number | null;
+  clipStartMs: number;
+  clipEndMs: number;
+  subfolder: string | null;
+  // Linked backend DownloadTask once started or detected existing
+  taskId: number | null;
+  existingFilePath: string | null;
+  filePath: string | null;
+  qualityLabel: string | null;
+  totalBytes: number;
+  downloadedBytes: number;
+  speedBps: number;
+  createdAt: number;
 }
 
 export type Route =

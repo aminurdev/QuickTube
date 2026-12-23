@@ -14,15 +14,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "QuickTube",
-        "width": 1280,
-        "height": 820,
-        "minWidth": 380,
-        "minHeight": 560,
+        "title": "QuickTube — YouTube Downloader",
+        "width": 860,
+        "height": 600,
+        "minWidth": 660,
+        "minHeight": 440,
         "center": true,
         "resizable": true,
         "decorations": true,
-        "backgroundColor": "#0C0F14"
+        "backgroundColor": "#F3F3F3"
       }
     ],
     "security": {
