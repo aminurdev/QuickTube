@@ -7,6 +7,7 @@ import {
   FolderDown,
   Globe,
   History,
+  ListVideo,
   Search,
   Settings,
   X,
@@ -15,6 +16,7 @@ import {
   api,
   extractFirstUrl,
   isSupportedDownloadHost,
+  isYouTubePlaylistUrl,
   looksLikeUrl,
   normalizeUrl,
   urlHost,
@@ -22,7 +24,7 @@ import {
 import { useApp } from "../state/AppContext";
 
 export const HomeScreen: React.FC = () => {
-  const { navigate, downloadUrl, openSheet, downloads } = useApp();
+  const { navigate, downloadUrl, openSheet, openBulkSheet, downloads } = useApp();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -126,6 +128,8 @@ export const HomeScreen: React.FC = () => {
 
   const trimmed = query.trim();
   const isUrl = looksLikeUrl(trimmed);
+  const isPlaylist = isUrl && isYouTubePlaylistUrl(trimmed);
+  const clipIsPlaylist = clipUrl ? isYouTubePlaylistUrl(clipUrl) : false;
   const dropdownItems = trimmed ? (isUrl ? [] : suggestions.slice(0, 6)) : recent.slice(0, 5);
   const showDropdown = focused && (isUrl || dropdownItems.length > 0);
 
@@ -226,10 +230,16 @@ export const HomeScreen: React.FC = () => {
               <button
                 onClick={() => submit(query)}
                 disabled={!trimmed}
-                title={isUrl ? "Download" : "Search"}
+                title={isPlaylist ? "Load playlist" : isUrl ? "Download" : "Search"}
                 className="pressable w-11 h-11 rounded-full brand-bg text-[var(--on-primary)] flex items-center justify-center shrink-0 disabled:opacity-40"
               >
-                {isUrl ? <Download className="w-5 h-5" /> : <ArrowRight className="w-5 h-5" />}
+                {isPlaylist ? (
+                  <ListVideo className="w-5 h-5" />
+                ) : isUrl ? (
+                  <Download className="w-5 h-5" />
+                ) : (
+                  <ArrowRight className="w-5 h-5" />
+                )}
               </button>
             </div>
 
@@ -242,9 +252,15 @@ export const HomeScreen: React.FC = () => {
                     onClick={() => submit(trimmed)}
                     className="pressable w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[var(--surface-high)] text-left"
                   >
-                    <Globe className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                    {isPlaylist ? (
+                      <ListVideo className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                    ) : (
+                      <Globe className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                    )}
                     <span className="text-sm font-semibold truncate flex-1">
-                      Download {normalizeUrl(trimmed)}
+                      {isPlaylist
+                        ? `Select & download playlist (${normalizeUrl(trimmed)})`
+                        : `Download ${normalizeUrl(trimmed)}`}
                     </span>
                   </button>
                 ) : (
@@ -284,13 +300,21 @@ export const HomeScreen: React.FC = () => {
           {/* Auto-detected Clipboard Link Pill */}
           {clipUrl && (
             <div
-              onClick={() => openSheet(clipUrl)}
+              onClick={() =>
+                clipIsPlaylist ? openBulkSheet({ playlistUrl: clipUrl }) : openSheet(clipUrl)
+              }
               className="pressable mt-5 w-full rounded-2xl bg-[var(--primary-container)] border border-[var(--primary)]/25 px-4 py-2.5 flex items-center gap-3 cursor-pointer"
             >
-              <Download className="w-4 h-4 text-[var(--primary)] shrink-0" />
+              {clipIsPlaylist ? (
+                <ListVideo className="w-4 h-4 text-[var(--primary)] shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 text-[var(--primary)] shrink-0" />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold text-[var(--on-bg)]">
-                  Download copied {urlHost(clipUrl) || "link"}
+                  {clipIsPlaylist
+                    ? "Download copied YouTube playlist (select videos)"
+                    : `Download copied ${urlHost(clipUrl) || "link"}`}
                 </p>
                 <p className="text-xs text-[var(--on-surface-variant)] truncate">{clipUrl}</p>
               </div>

@@ -256,29 +256,102 @@ pub async fn get_playlist_details(
 ) -> Result<PlaylistDetails, String> {
     let gl = state.db.load_settings().content_region;
     if paths::is_youtube_url(&url) {
-        state
+        if let Ok(pl) = state
             .innertube
             .playlist_details(&url, continuation.as_deref(), &gl)
             .await
-    } else {
-        let (title, items) = state.ytdlp.extract_playlist_items(&url).await?;
-        let count = items.len() as i64;
-        let thumb = items.first().and_then(|i| i.thumbnail.clone());
-        Ok(PlaylistDetails {
-            item: MediaItem {
-                url,
-                title,
-                thumbnail: thumb,
-                kind: ItemKind::Playlist,
-                stream_count: count,
-                ..Default::default()
-            },
-            videos: PageResult {
-                items,
-                next_page: None,
-            },
-        })
+        {
+            if !pl.videos.items.is_empty() || continuation.is_some() {
+                return Ok(pl);
+            }
+        }
     }
+    let (title, items) = state.ytdlp.extract_playlist_items(&url).await?;
+    let count = items.len() as i64;
+    let thumb = items.first().and_then(|i| i.thumbnail.clone());
+    Ok(PlaylistDetails {
+        item: MediaItem {
+            url,
+            title,
+            thumbnail: thumb,
+            kind: ItemKind::Playlist,
+            stream_count: count,
+            ..Default::default()
+        },
+        videos: PageResult {
+            items,
+            next_page: None,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn get_full_playlist(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<PlaylistDetails, String> {
+    let norm = paths::normalize_url(&url);
+    let gl = state.db.load_settings().content_region;
+
+    if paths::is_youtube_url(&norm) {
+        if let Ok(mut first) = state.innertube.playlist_details(&norm, None, &gl).await {
+            if !first.videos.items.is_empty() {
+                let mut seen: std::collections::HashSet<String> = first
+                    .videos
+                    .items
+                    .iter()
+                    .map(|i| i.url.clone())
+                    .collect();
+                let mut next = first.videos.next_page.take();
+                let mut pages = 0;
+                while let Some(tok) = next {
+                    if pages >= 5 || first.videos.items.len() >= 500 {
+                        break;
+                    }
+                    pages += 1;
+                    match state
+                        .innertube
+                        .playlist_details(&norm, Some(&tok), &gl)
+                        .await
+                    {
+                        Ok(more) => {
+                            for item in more.videos.items {
+                                if seen.insert(item.url.clone()) {
+                                    first.videos.items.push(item);
+                                }
+                            }
+                            next = more.videos.next_page;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                first.item.stream_count = first.videos.items.len() as i64;
+                first.videos.next_page = None;
+                return Ok(first);
+            }
+        }
+    }
+
+    let (title, items) = state.ytdlp.extract_playlist_items(&norm).await?;
+    if items.is_empty() {
+        return Err("No videos found in this playlist".to_string());
+    }
+    let count = items.len() as i64;
+    let thumb = items.first().and_then(|i| i.thumbnail.clone());
+    Ok(PlaylistDetails {
+        item: MediaItem {
+            url: norm,
+            title,
+            thumbnail: thumb,
+            kind: ItemKind::Playlist,
+            stream_count: count,
+            ..Default::default()
+        },
+        videos: PageResult {
+            items,
+            next_page: None,
+        },
+    })
 }
 
 // ---------------- Downloads ----------------

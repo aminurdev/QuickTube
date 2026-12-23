@@ -1396,8 +1396,7 @@ fn ffmpeg_input_args(url: &str, headers: &HashMap<String, String>) -> Vec<String
 
 async fn run_ffmpeg(args: &[String]) -> Result<(), String> {
     let bin = paths::resolve_ffmpeg().ok_or_else(|| {
-        "FFmpeg isn't installed yet. Go to Settings → Tools and click 'Install FFmpeg' (1-click), then retry."
-            .to_string()
+        "Built-in media processor is still initializing. Please try again in a moment.".to_string()
     })?;
     let mut cmd = Command::new(bin);
     cmd.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"])

@@ -54,12 +54,26 @@ pub fn run() {
             proxy_port,
         })
         .setup(move |app| {
+            // Register pre-integrated ffmpeg.exe from app resources
+            if let Ok(res_dir) = app.path().resource_dir() {
+                for rel in ["resources/ffmpeg.exe", "ffmpeg.exe"] {
+                    let candidate = res_dir.join(rel);
+                    if candidate.is_file() {
+                        paths::set_bundled_ffmpeg(candidate);
+                        break;
+                    }
+                }
+            }
+
             downloads_setup.attach_app(app.handle().clone());
 
-            // Auto-ensure yt-dlp exists in the background if missing
+            // Silently ensure yt-dlp (and fallback ffmpeg if ever missing) exist in background
             tauri::async_runtime::spawn(async move {
                 if paths::resolve_ytdlp().is_none() {
                     let _ = ytdlp_setup.update_ytdlp().await;
+                }
+                if paths::resolve_ffmpeg().is_none() {
+                    let _ = ytdlp_setup.install_ffmpeg().await;
                 }
             });
 
@@ -88,6 +102,7 @@ pub fn run() {
             commands::get_channel_details,
             commands::get_channel_tab,
             commands::get_playlist_details,
+            commands::get_full_playlist,
             commands::list_downloads,
             commands::find_existing_download,
             commands::enqueue_download,

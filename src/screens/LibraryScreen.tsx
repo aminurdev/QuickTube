@@ -356,7 +356,7 @@ function statusText(t: DownloadTask, speed: number, pct: number): string {
     case "WAITING_NETWORK":
       return "Waiting for internet";
     case "MERGING":
-      return "Finishing with FFmpeg…";
+      return "Finishing…";
     case "PAUSED":
       return `Paused · ${Math.round(pct)}%`;
     case "FAILED":

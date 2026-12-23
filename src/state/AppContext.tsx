@@ -42,6 +42,7 @@ export interface BulkSheetRequest {
   initialText?: string;
   initialName?: string;
   jobId?: number;
+  playlistUrl?: string;
 }
 
 interface ToastMsg {
@@ -377,6 +378,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (raw: string) => {
       const url = normalizeUrl(raw);
       const kind = classifyLink(url);
+      if (kind === "PLAYLIST") {
+        setBulkSheet({ playlistUrl: url });
+        return;
+      }
       if (kind === "VIDEO") {
         navigate({ name: "video", url });
         openSheet(url);

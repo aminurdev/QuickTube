@@ -1,7 +1,13 @@
-use once_cell::sync::Lazy;
+use once_cell::sync::{Lazy, OnceCell};
 use regex::Regex;
 use std::path::PathBuf;
 use url::Url;
+
+static BUNDLED_FFMPEG: OnceCell<PathBuf> = OnceCell::new();
+
+pub fn set_bundled_ffmpeg(path: PathBuf) {
+    let _ = BUNDLED_FFMPEG.set(path);
+}
 
 pub const BRANDING_FILE_SUFFIX: &str = " - QuickTube edureminder.com";
 pub const BRANDING_DESCRIPTION: &str = "Downloaded with QuickTube by edureminder · https://edureminder.com";
@@ -71,6 +77,29 @@ pub fn resolve_ytdlp() -> Option<PathBuf> {
 }
 
 pub fn resolve_ffmpeg() -> Option<PathBuf> {
+    if let Some(bundled) = BUNDLED_FFMPEG.get() {
+        if bundled.is_file() {
+            return Some(bundled.clone());
+        }
+    }
+    // Check beside the running executable (bundled resources)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in ["resources/ffmpeg.exe", "ffmpeg.exe"] {
+                let candidate = dir.join(rel);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    // Dev fallback: src-tauri/resources/ffmpeg.exe
+    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("ffmpeg.exe");
+    if dev_path.is_file() {
+        return Some(dev_path);
+    }
     let own = ffmpeg_own_path();
     if own.is_file() {
         return Some(own);

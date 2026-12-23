@@ -32,7 +32,7 @@ export const ListPageScreen: React.FC<{ url: string; isChannel: boolean }> = ({
   url,
   isChannel,
 }) => {
-  const { back, openItem, openSheet, showToast, setVideoQueue } = useApp();
+  const { back, openItem, openSheet, openBulkSheet, showToast, setVideoQueue } = useApp();
   const [header, setHeader] = useState<MediaItem | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [description, setDescription] = useState<string | null>(null);
@@ -269,14 +269,18 @@ export const ListPageScreen: React.FC<{ url: string; isChannel: boolean }> = ({
 
                 {/* Batch download actions */}
                 {videos.length > 0 && !selecting && tab !== "ABOUT" && (
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <PillButton
-                      label={`Download all (${videos.length})`}
-                      onClick={() => setQualityPicker(videos)}
+                      label={isChannel ? `Download all (${videos.length})` : `Bulk select & download`}
+                      onClick={() =>
+                        isChannel
+                          ? setQualityPicker(videos)
+                          : openBulkSheet({ playlistUrl: url })
+                      }
                       icon={<Download className="w-4 h-4" />}
                     />
                     <PillButton
-                      label="Select"
+                      label="Select here"
                       onClick={() => setSelecting(true)}
                       icon={<ListChecks className="w-4 h-4" />}
                       secondary

@@ -53,6 +53,7 @@ export const api = {
     invoke<PageResult<MediaItem>>("get_channel_tab", { url, tab, continuation: continuation ?? null }),
   getPlaylistDetails: (url: string, continuation?: string | null) =>
     invoke<PlaylistDetails>("get_playlist_details", { url, continuation: continuation ?? null }),
+  getFullPlaylist: (url: string) => invoke<PlaylistDetails>("get_full_playlist", { url }),
 
   // Downloads
   listDownloads: () => invoke<DownloadTask[]>("list_downloads"),
@@ -232,12 +233,41 @@ export function youtubeVideoId(raw: string | null | undefined): string | null {
   return m ? m[1] : null;
 }
 
+export function extractPlaylistId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(normalizeUrl(raw));
+    const host = u.hostname.replace(/^www\./, "").replace(/^m\./, "");
+    if (host !== "youtube.com" && host !== "music.youtube.com" && host !== "youtu.be") {
+      return null;
+    }
+    const list = u.searchParams.get("list");
+    return list && list.length >= 2 ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isYouTubePlaylistUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const list = extractPlaylistId(raw);
+  if (!list) return false;
+  try {
+    const u = new URL(normalizeUrl(raw));
+    // Pure playlist URLs (/playlist?list=...) or watch URLs with a non-radio list
+    if (u.pathname.startsWith("/playlist")) return true;
+    return !youtubeVideoId(raw);
+  } catch {
+    return false;
+  }
+}
+
 export function classifyLink(raw: string): "VIDEO" | "PLAYLIST" | "CHANNEL" | "OTHER" {
   const url = normalizeUrl(raw);
   const host = urlHost(url);
   if (host === "youtu.be" || host === "youtube.com" || host === "music.youtube.com") {
+    if (isYouTubePlaylistUrl(url)) return "PLAYLIST";
     if (youtubeVideoId(url)) return "VIDEO";
-    if (url.includes("/playlist") || (url.includes("list=") && !url.includes("v="))) return "PLAYLIST";
     if (
       url.includes("/channel/") ||
       url.includes("/@") ||

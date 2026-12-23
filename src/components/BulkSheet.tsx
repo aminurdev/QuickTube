@@ -1,21 +1,37 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
+  Check,
   ChevronRight,
   Download,
   FileText,
   Folder,
   Globe,
+  ListVideo,
+  Loader2,
   RefreshCw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
-import { api, extractUrls, urlHost } from "../api";
+import {
+  api,
+  extractPlaylistId,
+  extractUrls,
+  formatDuration,
+  urlHost,
+} from "../api";
 import { useApp } from "../state/AppContext";
-import { BATCH_QUALITIES, type BulkItem, type BulkJob, type DownloadTask } from "../types";
-import { ConfirmDialog, EmptyBox, PillButton, QtChip, Thumbnail } from "./Ui";
+import {
+  BATCH_QUALITIES,
+  type BulkItem,
+  type BulkJob,
+  type DownloadTask,
+  type PlaylistDetails,
+} from "../types";
+import { ConfirmDialog, EmptyBox, ErrorBox, PillButton, QtChip, Thumbnail } from "./Ui";
 
 type LinkState =
   | "WAITING"
@@ -78,7 +94,7 @@ export const BulkSheetHost: React.FC = () => {
   const [rendered, setRendered] = useState(bulkSheet);
   const [closing, setClosing] = useState(false);
 
-  // Sheet form state
+  // Sheet form state (manual links / .txt mode)
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [quality, setQuality] = useState("P720");
@@ -86,7 +102,16 @@ export const BulkSheetHost: React.FC = () => {
   const [starting, setStarting] = useState(false);
   const [jobs, setJobs] = useState<BulkJob[]>([]);
 
-  // In-sheet job detail view
+  // Playlist bulk-selector mode
+  const [playlistUrl, setPlaylistUrl] = useState<string | null>(null);
+  const [playlistLoading, setPlaylistLoading] = useState(false);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [playlistData, setPlaylistData] = useState<PlaylistDetails | null>(null);
+  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
+  const [playlistSearch, setPlaylistSearch] = useState("");
+  const lastClickedIdx = useRef<number | null>(null);
+
+  // In-sheet live job detail view
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<LinkState | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -95,17 +120,46 @@ export const BulkSheetHost: React.FC = () => {
     api.listBulkJobs().then(setJobs).catch(() => {});
   }, []);
 
+  const loadPlaylist = useCallback(async (url: string) => {
+    setPlaylistUrl(url);
+    setPlaylistLoading(true);
+    setPlaylistError(null);
+    setPlaylistData(null);
+    setPlaylistSearch("");
+    lastClickedIdx.current = null;
+    try {
+      const data = await api.getFullPlaylist(url);
+      setPlaylistData(data);
+      setName(data.item.title || "Playlist");
+      setSelectedUrls(new Set(data.videos.items.map((v) => v.url)));
+    } catch (e: unknown) {
+      setPlaylistError(String(e));
+    } finally {
+      setPlaylistLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (bulkSheet) {
       setRendered(bulkSheet);
       setClosing(false);
-      setName(bulkSheet.initialName ?? "");
-      setText(bulkSheet.initialText ?? "");
       setFileNote(null);
       setStarting(false);
       setActiveJobId(bulkSheet.jobId ?? null);
       setStatusFilter(null);
       loadJobs();
+      if (bulkSheet.playlistUrl) {
+        setText("");
+        setName(bulkSheet.initialName ?? "");
+        loadPlaylist(bulkSheet.playlistUrl);
+      } else {
+        setPlaylistUrl(null);
+        setPlaylistData(null);
+        setPlaylistError(null);
+        setPlaylistLoading(false);
+        setName(bulkSheet.initialName ?? "");
+        setText(bulkSheet.initialText ?? "");
+      }
     } else if (rendered) {
       setClosing(true);
       const t = window.setTimeout(() => {
@@ -114,7 +168,7 @@ export const BulkSheetHost: React.FC = () => {
       }, 220);
       return () => window.clearTimeout(t);
     }
-  }, [bulkSheet]);
+  }, [bulkSheet, loadJobs, loadPlaylist]);
 
   useEffect(() => {
     if (!rendered) return;
@@ -125,6 +179,10 @@ export const BulkSheetHost: React.FC = () => {
   }, [rendered, loadJobs]);
 
   const links = useMemo(() => extractUrls(text), [text]);
+  const detectedPlaylistLink = useMemo(
+    () => links.find((l) => extractPlaylistId(l) !== null) ?? null,
+    [links],
+  );
   const hostCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const l of links) {
@@ -146,7 +204,52 @@ export const BulkSheetHost: React.FC = () => {
     [activeJob, tasksById],
   );
 
+  const playlistVideos = playlistData?.videos.items ?? [];
+  const visiblePlaylistVideos = useMemo(() => {
+    const q = playlistSearch.trim().toLowerCase();
+    if (!q) return playlistVideos;
+    return playlistVideos.filter(
+      (v) => v.title.toLowerCase().includes(q) || v.uploader.toLowerCase().includes(q),
+    );
+  }, [playlistVideos, playlistSearch]);
+
   if (!rendered) return null;
+
+  const togglePlaylistItem = (idx: number, url: string, shiftKey: boolean) => {
+    setSelectedUrls((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastClickedIdx.current !== null) {
+        const lo = Math.min(lastClickedIdx.current, idx);
+        const hi = Math.max(lastClickedIdx.current, idx);
+        const targetState = !prev.has(url);
+        for (let i = lo; i <= hi; i++) {
+          const u = visiblePlaylistVideos[i]?.url;
+          if (!u) continue;
+          if (targetState) next.add(u);
+          else next.delete(u);
+        }
+      } else {
+        if (next.has(url)) next.delete(url);
+        else next.add(url);
+      }
+      return next;
+    });
+    lastClickedIdx.current = idx;
+  };
+
+  const toggleAllVisible = () => {
+    const allVisibleSelected =
+      visiblePlaylistVideos.length > 0 &&
+      visiblePlaylistVideos.every((v) => selectedUrls.has(v.url));
+    setSelectedUrls((prev) => {
+      const next = new Set(prev);
+      for (const v of visiblePlaylistVideos) {
+        if (allVisibleSelected) next.delete(v.url);
+        else next.add(v.url);
+      }
+      return next;
+    });
+  };
 
   const openTxtFile = async () => {
     try {
@@ -172,7 +275,7 @@ export const BulkSheetHost: React.FC = () => {
     }
   };
 
-  const handleStart = async () => {
+  const handleStartManualBulk = async () => {
     if (links.length === 0 || starting) return;
     setStarting(true);
     try {
@@ -191,6 +294,28 @@ export const BulkSheetHost: React.FC = () => {
     }
   };
 
+  const handleStartPlaylistBulk = async () => {
+    const chosenLinks = playlistVideos
+      .filter((v) => selectedUrls.has(v.url))
+      .map((v) => v.url);
+    if (chosenLinks.length === 0 || starting) return;
+    setStarting(true);
+    try {
+      const folderName = name.trim() || playlistData?.item.title || "YouTube Playlist";
+      const id = await api.startBulkJob(folderName, chosenLinks, quality);
+      setStarting(false);
+      setPlaylistUrl(null);
+      setPlaylistData(null);
+      loadJobs();
+      setActiveJobId(id);
+      setStatusFilter(null);
+      showToast(`Downloading ${chosenLinks.length} playlist videos`);
+    } catch (e: unknown) {
+      showToast(String(e));
+      setStarting(false);
+    }
+  };
+
   const finishedCount = activeRows.filter(
     (r) => r.state !== "WAITING" && r.state !== "CHECKING" && r.state !== "DOWNLOADING",
   ).length;
@@ -200,6 +325,11 @@ export const BulkSheetHost: React.FC = () => {
   const filteredRows = statusFilter
     ? activeRows.filter((r) => r.state === statusFilter)
     : activeRows;
+
+  const isPlaylistMode = !activeJob && playlistUrl !== null;
+  const allVisibleSelected =
+    visiblePlaylistVideos.length > 0 &&
+    visiblePlaylistVideos.every((v) => selectedUrls.has(v.url));
 
   return (
     <div
@@ -212,7 +342,7 @@ export const BulkSheetHost: React.FC = () => {
         onClick={(e) => e.stopPropagation()}
         className={`${
           closing ? "qt-sheet-out" : "qt-sheet-in"
-        } w-full max-w-[580px] max-h-[86vh] flex flex-col rounded-t-[28px] bg-[var(--surface-low)] border-t border-x border-[var(--outline-variant)]/80 shadow-[0_-12px_40px_rgba(0,0,0,0.45)] overflow-hidden`}
+        } w-full max-w-[620px] max-h-[88vh] flex flex-col rounded-t-[28px] bg-[var(--surface-low)] border-t border-x border-[var(--outline-variant)]/80 shadow-[0_-12px_40px_rgba(0,0,0,0.45)] overflow-hidden`}
       >
         {/* Android Bottom Sheet Drag Handle */}
         <div
@@ -256,12 +386,48 @@ export const BulkSheetHost: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </>
+          ) : isPlaylistMode ? (
+            <>
+              <button
+                onClick={() => {
+                  setPlaylistUrl(null);
+                  setPlaylistData(null);
+                  setPlaylistError(null);
+                }}
+                title="Switch to manual bulk links"
+                className="pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--surface-high)] shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              {playlistData?.item.thumbnail && (
+                <Thumbnail
+                  src={playlistData.item.thumbnail}
+                  className="w-14 aspect-video rounded-lg"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-bold truncate">
+                  {playlistData?.item.title || "Loading playlist…"}
+                </h2>
+                <p className="text-xs text-[var(--on-surface-variant)] truncate">
+                  {playlistLoading
+                    ? "Fetching videos from YouTube…"
+                    : `${selectedUrls.size} of ${playlistVideos.length} selected`}
+                </p>
+              </div>
+              <button
+                onClick={closeBulkSheet}
+                className="pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--surface-high)] text-[var(--on-surface-variant)]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </>
           ) : (
             <>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base font-bold">Bulk download</h2>
                 <p className="text-xs text-[var(--on-surface-variant)]">
-                  Many links at once, saved in one folder
+                  Paste a YouTube playlist link or multiple video URLs
                 </p>
               </div>
               <button
@@ -275,7 +441,7 @@ export const BulkSheetHost: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 space-y-4">
           {activeJob ? (
             <>
               <div className="h-2 w-full rounded-full bg-[var(--surface-highest)] overflow-hidden">
@@ -376,6 +542,137 @@ export const BulkSheetHost: React.FC = () => {
                 </div>
               )}
             </>
+          ) : isPlaylistMode ? (
+            playlistLoading ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-3">
+                <Loader2 className="w-8 h-8 animate-spin text-[var(--primary)]" />
+                <p className="text-sm font-medium text-[var(--on-surface-variant)]">
+                  Loading playlist videos…
+                </p>
+              </div>
+            ) : playlistError ? (
+              <ErrorBox
+                message={playlistError}
+                onRetry={() => playlistUrl && loadPlaylist(playlistUrl)}
+              />
+            ) : (
+              <>
+                {/* Folder name + Quality compact controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-[var(--surface-high)] border border-[var(--outline-variant)]/60 focus-within:border-[var(--primary)]">
+                    <Folder className="w-4 h-4 text-[var(--on-surface-variant)] shrink-0" />
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value.slice(0, 60))}
+                      placeholder="Folder name"
+                      className="flex-1 bg-transparent text-xs font-medium outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-[var(--surface-high)] border border-[var(--outline-variant)]/60 focus-within:border-[var(--primary)]">
+                    <Search className="w-4 h-4 text-[var(--on-surface-variant)] shrink-0" />
+                    <input
+                      type="text"
+                      value={playlistSearch}
+                      onChange={(e) => setPlaylistSearch(e.target.value)}
+                      placeholder="Filter videos in playlist…"
+                      className="flex-1 bg-transparent text-xs outline-none"
+                    />
+                    {playlistSearch && (
+                      <button onClick={() => setPlaylistSearch("")}>
+                        <X className="w-3.5 h-3.5 text-[var(--on-surface-variant)]" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quality chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {BATCH_QUALITIES.map((q) => (
+                    <QtChip
+                      key={q.id}
+                      label={q.label}
+                      selected={quality === q.id}
+                      onClick={() => setQuality(q.id)}
+                    />
+                  ))}
+                </div>
+
+                {/* Bulk Selection Toolbar */}
+                <div className="flex items-center justify-between pt-1 pb-0.5 border-b border-[var(--outline-variant)]/40">
+                  <button
+                    onClick={toggleAllVisible}
+                    className="pressable inline-flex items-center gap-2 text-xs font-bold text-[var(--primary)] py-1"
+                  >
+                    <div
+                      className={`w-4 h-4 rounded flex items-center justify-center border transition-colors ${
+                        allVisibleSelected
+                          ? "bg-[var(--primary)] border-transparent text-[var(--on-primary)]"
+                          : "border-[var(--outline)]"
+                      }`}
+                    >
+                      {allVisibleSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                    </div>
+                    <span>{allVisibleSelected ? "Deselect all" : "Select all"}</span>
+                  </button>
+                  <span className="text-[11px] text-[var(--on-surface-variant)]">
+                    Tip: Shift+Click to select a range
+                  </span>
+                </div>
+
+                {/* Selectable Video Checklist */}
+                {visiblePlaylistVideos.length === 0 ? (
+                  <EmptyBox title="No matching videos" subtitle="Try clearing the filter." />
+                ) : (
+                  <div className="space-y-1">
+                    {visiblePlaylistVideos.map((v, idx) => {
+                      const checked = selectedUrls.has(v.url);
+                      return (
+                        <div
+                          key={v.url}
+                          onClick={(e) => togglePlaylistItem(idx, v.url, e.shiftKey)}
+                          className={`pressable flex items-center gap-3 p-2 rounded-2xl cursor-pointer transition-colors ${
+                            checked
+                              ? "bg-[var(--primary)]/10 hover:bg-[var(--primary)]/15"
+                              : "hover:bg-[var(--surface-high)]/60 opacity-70"
+                          }`}
+                        >
+                          <div
+                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
+                              checked
+                                ? "bg-[var(--primary)] border-transparent text-[var(--on-primary)]"
+                                : "border-[var(--outline)]"
+                            }`}
+                          >
+                            {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          </div>
+                          <span className="text-[11px] font-bold text-[var(--on-surface-variant)] w-5 text-right tabular-nums shrink-0">
+                            {idx + 1}
+                          </span>
+                          <Thumbnail src={v.thumbnail} className="w-20 aspect-video rounded-lg">
+                            {v.durationSec > 0 && (
+                              <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/75 text-[9px] font-bold text-white">
+                                {formatDuration(v.durationSec)}
+                              </span>
+                            )}
+                          </Thumbnail>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold line-clamp-2 leading-snug">
+                              {v.title}
+                            </p>
+                            {v.uploader && (
+                              <p className="text-[11px] text-[var(--on-surface-variant)] truncate mt-0.5">
+                                {v.uploader}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )
           ) : (
             <>
               <div>
@@ -396,17 +693,41 @@ export const BulkSheetHost: React.FC = () => {
 
               <div>
                 <label className="text-xs font-semibold text-[var(--on-surface-variant)]">
-                  Links, one per line
+                  Playlist link or video links (one per line)
                 </label>
                 <textarea
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   rows={5}
                   placeholder={
-                    "https://youtu.be/…\nhttps://www.tiktok.com/@…/video/…\nhttps://www.instagram.com/reel/…"
+                    "https://www.youtube.com/playlist?list=PL…\nhttps://youtu.be/…\nhttps://www.tiktok.com/@…/video/…"
                   }
                   className="w-full mt-1.5 p-3.5 rounded-2xl bg-[var(--surface-high)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] text-sm outline-none resize-none"
                 />
+
+                {/* Auto-detect YouTube playlist URL pasted in textarea */}
+                {detectedPlaylistLink && (
+                  <button
+                    onClick={() => loadPlaylist(detectedPlaylistLink)}
+                    className="pressable mt-2 w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--primary-container)] border border-[var(--primary)]/30 text-left"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ListVideo className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--on-bg)]">
+                          YouTube playlist detected
+                        </p>
+                        <p className="text-[11px] text-[var(--on-surface-variant)] truncate">
+                          Load videos to pick & bulk-select from this playlist
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-[var(--primary)] text-[var(--on-primary)] text-xs font-bold shrink-0">
+                      Load
+                    </span>
+                  </button>
+                )}
+
                 <div className="flex items-center justify-between mt-1.5 gap-2">
                   <span className="text-xs font-semibold text-[var(--on-surface-variant)]">
                     {links.length === 0
@@ -515,16 +836,48 @@ export const BulkSheetHost: React.FC = () => {
         </div>
 
         {/* Sticky Bottom Action CTA */}
-        {!activeJob && (
+        {!activeJob && isPlaylistMode && !playlistLoading && playlistVideos.length > 0 && (
+          <div className="px-5 pt-2.5 pb-4 shrink-0 bg-[var(--surface-low)] border-t border-[var(--outline-variant)]/40">
+            <PillButton
+              label={
+                selectedUrls.size === 0
+                  ? "Select videos to download"
+                  : `Download ${selectedUrls.size} ${
+                      selectedUrls.size === 1 ? "video" : "videos"
+                    }`
+              }
+              onClick={handleStartPlaylistBulk}
+              icon={<Download className="w-4 h-4" />}
+              disabled={selectedUrls.size === 0 || starting}
+              className="w-full"
+            />
+          </div>
+        )}
+
+        {!activeJob && !isPlaylistMode && (
           <div className="px-5 pt-2.5 pb-4 shrink-0 bg-[var(--surface-low)]">
             <PillButton
               label={
                 links.length === 0
                   ? "Add links to start"
+                  : detectedPlaylistLink && links.length === 1
+                  ? "Load playlist videos"
                   : `Download ${links.length} ${links.length === 1 ? "link" : "links"}`
               }
-              onClick={handleStart}
-              icon={<Download className="w-4 h-4" />}
+              onClick={() => {
+                if (detectedPlaylistLink && links.length === 1) {
+                  loadPlaylist(detectedPlaylistLink);
+                } else {
+                  handleStartManualBulk();
+                }
+              }}
+              icon={
+                detectedPlaylistLink && links.length === 1 ? (
+                  <ListVideo className="w-4 h-4" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )
+              }
               disabled={links.length === 0 || starting}
               className="w-full"
             />

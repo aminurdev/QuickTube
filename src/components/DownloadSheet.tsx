@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  ListVideo,
   Music,
   PlayCircle,
   Scissors,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  extractPlaylistId,
   formatBytes,
   formatDuration,
   formatDurationMs,
@@ -94,7 +96,7 @@ function shortLabel(o: DownloadOption): string {
 }
 
 export const DownloadSheetHost: React.FC = () => {
-  const { sheet, closeSheet, settings, showToast, selectRootTab, openExternal } = useApp();
+  const { sheet, closeSheet, openBulkSheet, settings, showToast, selectRootTab, openExternal } = useApp();
   const [renderedSheet, setRenderedSheet] = useState(sheet);
   const [closing, setClosing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -158,6 +160,7 @@ export const DownloadSheetHost: React.FC = () => {
 
   if (!renderedSheet) return null;
   const activeSheet = renderedSheet;
+  const embeddedPlaylistId = extractPlaylistId(activeSheet.url);
 
   const displayedList = showAll ? orderedOptions(choices) : quickPicks(choices);
   const audioList = displayedList.filter((o) => o.kind === "AUDIO");
@@ -322,6 +325,26 @@ export const DownloadSheetHost: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
+          )}
+
+          {/* If this video URL is inside a YouTube playlist, offer 1-click switch to bulk-select playlist */}
+          {embeddedPlaylistId && !showAll && (
+            <button
+              onClick={() => {
+                const listUrl = `https://www.youtube.com/playlist?list=${embeddedPlaylistId}`;
+                closeSheet();
+                window.setTimeout(() => openBulkSheet({ playlistUrl: listUrl }), 230);
+              }}
+              className="pressable mt-2.5 w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-[var(--primary-container)] border border-[var(--primary)]/25 text-left"
+            >
+              <span className="flex items-center gap-2 text-xs font-bold text-[var(--on-bg)]">
+                <ListVideo className="w-4 h-4 text-[var(--primary)] shrink-0" />
+                This video is in a playlist
+              </span>
+              <span className="text-xs font-bold text-[var(--primary)] shrink-0">
+                Select playlist →
+              </span>
+            </button>
           )}
 
           {/* Video Cut Panel */}

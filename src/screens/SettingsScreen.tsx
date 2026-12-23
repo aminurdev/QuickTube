@@ -4,7 +4,6 @@ import {
   Check,
   Cpu,
   Download,
-  Film,
   Folder,
   Gauge,
   Globe,
@@ -30,7 +29,6 @@ export const SettingsScreen: React.FC = () => {
   const { back, settings, updateSettings, showToast, openExternal } = useApp();
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [updatingYt, setUpdatingYt] = useState(false);
-  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
 
   const loadTools = () => {
     api.getToolsStatus().then(setTools).catch(() => {});
@@ -67,21 +65,6 @@ export const SettingsScreen: React.FC = () => {
       showToast(`Couldn't update yt-dlp: ${String(e)}`, 4000);
     } finally {
       setUpdatingYt(false);
-    }
-  };
-
-  const handleInstallFfmpeg = async () => {
-    if (installingFfmpeg) return;
-    setInstallingFfmpeg(true);
-    showToast("Downloading FFmpeg for Windows… (this takes ~15–30s)", 5000);
-    try {
-      const ver = await api.installFfmpeg();
-      showToast(`FFmpeg installed (${ver})`);
-      loadTools();
-    } catch (e: unknown) {
-      showToast(`Couldn't install FFmpeg: ${String(e)}`, 4500);
-    } finally {
-      setInstallingFfmpeg(false);
     }
   };
 
@@ -258,34 +241,8 @@ export const SettingsScreen: React.FC = () => {
 
         {/* Windows Engine & Tools */}
         <section>
-          <GroupTitle title="Windows Engine & Tools" />
+          <GroupTitle title="Engine" />
           <QtCard>
-            <NavRow
-              icon={
-                installingFfmpeg ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <Film className="w-5 h-5" />
-                )
-              }
-              title="FFmpeg"
-              subtitle={
-                tools?.ffmpegVersion
-                  ? `Installed (${tools.ffmpegVersion}) — merges HD video+audio, MP3/FLAC, HLS & cuts`
-                  : installingFfmpeg
-                  ? "Downloading FFmpeg for Windows…"
-                  : "Not found — click to auto-install FFmpeg for Windows (1-click)"
-              }
-              trailing={
-                !tools?.ffmpegVersion && !installingFfmpeg ? (
-                  <span className="px-3 py-1 rounded-full bg-[var(--primary)] text-[var(--on-primary)] text-xs font-bold shrink-0">
-                    Install
-                  </span>
-                ) : undefined
-              }
-              onClick={tools?.ffmpegVersion ? () => {} : handleInstallFfmpeg}
-            />
-            <RowDivider />
             <NavRow
               icon={
                 updatingYt ? (
@@ -294,9 +251,9 @@ export const SettingsScreen: React.FC = () => {
                   <RefreshCw className="w-5 h-5" />
                 )
               }
-              title="yt-dlp"
+              title="Extractor (yt-dlp)"
               subtitle={
-                (tools?.ytdlpVersion ? `Version ${tools.ytdlpVersion}` : "Not downloaded yet") +
+                (tools?.ytdlpVersion ? `Version ${tools.ytdlpVersion}` : "Ready") +
                 (updatingYt ? " · updating…" : " · click to update")
               }
               onClick={handleUpdateYtdlp}
@@ -305,14 +262,14 @@ export const SettingsScreen: React.FC = () => {
             <NavRow
               icon={<PlayCircle className="w-5 h-5" />}
               title="Built-in GPU Player"
-              subtitle="Hardware-accelerated WebView2 HTML5 video & dual-stream audio (no VLC needed)"
+              subtitle="Hardware-accelerated video & dual-stream audio"
               onClick={() => {}}
             />
             <RowDivider />
             <NavRow
               icon={<Cpu className="w-5 h-5" />}
               title="Native Rust Core"
-              subtitle={`Tauri v2 · SQLite WAL · Local Range Proxy on 127.0.0.1:${tools?.proxyPort ?? "…"}`}
+              subtitle="Pre-integrated media muxer & parallel download engine"
               onClick={() => {}}
             />
           </QtCard>
