@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default Windows capabilities for QuickTube","local":true,"windows":["main"],"permissions":["core:default","core:window:allow-set-fullscreen","core:window:allow-is-fullscreen","core:window:allow-set-title","dialog:default","opener:default","clipboard-manager:allow-read-text","clipboard-manager:allow-write-text"]}}
