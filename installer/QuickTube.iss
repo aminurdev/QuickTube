@@ -1,6 +1,6 @@
 ; QuickTube for Windows — Inno Setup Installer Script
 
-#define MyAppName "QuickTube"
+#define MyAppName "Downloader"
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "edureminder"
 #define MyAppURL "https://edureminder.com"
@@ -21,7 +21,7 @@ AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist-installer
-OutputBaseFilename=QuickTube-Setup-{#MyAppVersion}
+OutputBaseFilename=Downloader-Setup-{#MyAppVersion}
 SetupIconFile=..\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/normal

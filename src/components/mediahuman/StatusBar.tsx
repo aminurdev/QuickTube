@@ -402,7 +402,7 @@ export const StatusBar: React.FC = () => {
         </StatusIconBtn>
 
         <StatusIconBtn
-          title="About QuickTube & Help"
+          title="About Downloader & Help"
           onClick={() => setModal({ type: "about" })}
         >
           <HelpCircle className="w-[15px] h-[15px]" />

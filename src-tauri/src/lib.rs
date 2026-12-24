@@ -78,7 +78,7 @@ pub fn run() {
             });
 
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title("QuickTube");
+                let _ = window.set_title("Downloader");
             }
             Ok(())
         })

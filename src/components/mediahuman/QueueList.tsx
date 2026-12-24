@@ -6,18 +6,16 @@ import {
   Film,
   FolderOpen,
   Globe,
-  Link2,
   Music,
   Pause,
   Play,
   RotateCcw,
   Scissors,
-  Search,
   Tag,
   Trash2,
   X,
 } from "lucide-react";
-import { extractUrls, looksLikeUrl } from "../../api";
+import { extractUrls } from "../../api";
 import { useDownloader } from "../../state/DownloaderContext";
 import type { QueueItem } from "../../types";
 import { QueueRow } from "./QueueRow";
@@ -53,7 +51,6 @@ export const QueueList: React.FC = () => {
   } = useDownloader();
 
   const [dragActive, setDragActive] = useState(false);
-  const [emptyUrl, setEmptyUrl] = useState("");
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -124,20 +121,6 @@ export const QueueList: React.FC = () => {
     setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), target: item });
   };
 
-  const submitEmptyInput = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = emptyUrl.trim();
-    if (!raw) return;
-    const urls = extractUrls(raw);
-    const list = urls.length ? urls : looksLikeUrl(raw) ? [raw] : [];
-    setEmptyUrl("");
-    if (list.length) {
-      await addUrls(list);
-    } else {
-      setModal({ type: "search", initialQuery: raw });
-    }
-  };
-
   // Multi-selection helper for context menu actions
   const actionUids = (target: QueueItem) =>
     selectedUids.has(target.uid) && selectedUids.size > 1
@@ -168,82 +151,53 @@ export const QueueList: React.FC = () => {
       )}
 
       {items.length === 0 ? (
-        /* Clean, Minimal MediaHuman Empty Canvas */
+        /* Authentic MediaHuman v4.0 Minimal Drop Zone */
         <div
-          onClick={(e) => e.stopPropagation()}
-          className="h-full flex flex-col items-center justify-center px-6 py-8 text-center"
+          onClick={(e) => {
+            e.stopPropagation();
+            pasteFromClipboard(e.altKey);
+          }}
+          title="Click to paste link from clipboard (or drag & drop a link here)"
+          className="h-full flex flex-col items-center justify-center px-6 py-8 text-center cursor-pointer group select-none"
         >
-          <div className="w-full max-w-[460px] rounded-2xl border border-dashed border-[var(--mh-pill-border)] bg-[var(--surface-low)]/50 px-6 py-8 flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => pasteFromClipboard(false)}
-              title="Click to paste link from clipboard (Ctrl+V)"
-              className="w-12 h-12 rounded-full bg-[var(--mh-accent-soft)] hover:bg-[var(--mh-accent)] text-[var(--mh-accent)] hover:text-white border border-[var(--mh-accent-border)] flex items-center justify-center mb-3.5 transition-colors cursor-pointer"
-            >
-              <ArrowDown className="w-5 h-5 stroke-[2.4]" />
-            </button>
+          {/* Dashed Rounded-Square Drop Icon */}
+          <svg
+            viewBox="0 0 80 80"
+            className="w-[74px] h-[74px] mb-4 text-[var(--mh-text-muted)]/70 group-hover:text-[var(--mh-text)] transition-colors"
+            fill="none"
+          >
+            <rect
+              x="7"
+              y="7"
+              width="66"
+              height="66"
+              rx="15"
+              stroke="currentColor"
+              strokeWidth="3.2"
+              strokeDasharray="13 7"
+              strokeLinecap="round"
+            />
+            <path
+              d="M40 23V49"
+              stroke="currentColor"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M27.5 40.5L40 54.5L52.5 40.5"
+              fill="currentColor"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+          </svg>
 
-            <h2 className="text-[15px] font-semibold text-[var(--mh-text)] mb-1">
-              Paste a link to start downloading
-            </h2>
-            <p className="text-[12px] text-[var(--mh-text-muted)] mb-5">
-              Press{" "}
-              <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--mh-pill-border)] text-[10.5px] font-mono text-[var(--mh-text)]">
-                Ctrl+V
-              </kbd>
-              , click <strong className="text-[var(--mh-text)]">Paste link</strong>, or drag &amp; drop a URL here
-            </p>
-
-            {/* Single direct URL paste / YouTube search bar */}
-            <form onSubmit={submitEmptyInput} className="w-full flex items-center gap-1.5">
-              <div className="flex-1 flex items-center gap-2 h-[36px] px-3 rounded-lg bg-[var(--mh-input-bg)] border border-[var(--mh-pill-border)] focus-within:border-[var(--mh-accent)]">
-                <Link2 className="w-3.5 h-3.5 text-[var(--mh-text-subtle)] shrink-0" />
-                <input
-                  type="text"
-                  value={emptyUrl}
-                  onChange={(e) => setEmptyUrl(e.target.value)}
-                  onPaste={(e) => {
-                    const text = e.clipboardData.getData("text/plain");
-                    const urls = extractUrls(text);
-                    if (urls.length > 0) {
-                      e.preventDefault();
-                      setEmptyUrl("");
-                      addUrls(urls);
-                    }
-                  }}
-                  placeholder="Paste video URL or search YouTube…"
-                  className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={!emptyUrl.trim()}
-                className="h-[36px] px-3.5 rounded-lg bg-[var(--mh-accent)] hover:bg-[var(--mh-accent-hover)] text-white text-[12px] font-semibold disabled:opacity-40 cursor-pointer shrink-0"
-              >
-                {looksLikeUrl(emptyUrl.trim()) || extractUrls(emptyUrl).length > 0 ? "Add" : "Search"}
-              </button>
-            </form>
-
-            {/* Subtle secondary links */}
-            <div className="mt-4 flex items-center gap-3 text-[11.5px] text-[var(--mh-text-muted)]">
-              <button
-                type="button"
-                onClick={() => setModal({ type: "search" })}
-                className="hover:text-[var(--mh-accent)] transition-colors cursor-pointer inline-flex items-center gap-1"
-              >
-                <Search className="w-3 h-3" />
-                Search YouTube
-              </button>
-              <span className="text-[var(--mh-pill-border)]">·</span>
-              <button
-                type="button"
-                onClick={() => setModal({ type: "multipleLinks" })}
-                className="hover:text-[var(--mh-accent)] transition-colors cursor-pointer"
-              >
-                Add multiple links
-              </button>
-            </div>
-          </div>
+          <h2 className="text-[22px] font-semibold tracking-tight text-[var(--mh-text-muted)] group-hover:text-[var(--mh-text)] transition-colors mb-1.5">
+            Drop zone
+          </h2>
+          <p className="text-[13px] text-[var(--mh-text-subtle)]">
+            Drop link here or Paste it from the clipboard
+          </p>
         </div>
       ) : filteredItems.length === 0 ? (
         <div className="h-full flex flex-col items-center justify-center px-6 text-center">

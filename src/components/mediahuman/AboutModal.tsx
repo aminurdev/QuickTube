@@ -1,10 +1,10 @@
 import React from "react";
-import { ArrowDown, Keyboard, SlidersHorizontal, X } from "lucide-react";
+import { Keyboard, SlidersHorizontal, X } from "lucide-react";
 import { useDownloader } from "../../state/DownloaderContext";
 
 const SHORTCUTS = [
   ["Ctrl + V", "Paste link from clipboard"],
-  ["Alt + Paste link", "Paste & expand playlist right away"],
+  ["Ctrl + L", "Search YouTube"],
   ["Ctrl + M", "Add multiple links"],
   ["Ctrl + ,", "Open Preferences"],
   ["Ctrl + H", "Open History Browser"],
@@ -26,7 +26,7 @@ export const AboutModal: React.FC = () => {
         className="mh-pop-in w-full max-w-[440px] rounded-xl bg-[var(--mh-modal-bg)] border border-[var(--mh-menu-border)] shadow-2xl overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-[var(--mh-row-border)] bg-[var(--mh-modal-sidebar)] flex items-center justify-between">
-          <h3 className="text-[13.5px] font-semibold text-[var(--mh-text)]">About QuickTube</h3>
+          <h3 className="text-[13.5px] font-semibold text-[var(--mh-text)]">About Downloader</h3>
           <button
             type="button"
             onClick={() => setModal(null)}
@@ -38,12 +38,25 @@ export const AboutModal: React.FC = () => {
 
         <div className="p-5 space-y-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-[var(--mh-accent)] text-white flex items-center justify-center shadow-md shrink-0">
-              <ArrowDown className="w-6 h-6 stroke-[2.6]" />
-            </div>
+            {/* Minimal transparent icon without background */}
+            <svg viewBox="0 0 64 64" className="w-11 h-11 shrink-0" fill="none">
+              <defs>
+                <linearGradient id="dlIconGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" />
+                  <stop offset="100%" stopColor="#1d7af8" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M32 10V41M17 28L32 43L47 28M11 45V50C11 52.8 13.2 55 16 55H48C50.8 55 53 52.8 53 50V45"
+                stroke="url(#dlIconGrad)"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
             <div>
               <h4 className="text-[16px] font-bold text-[var(--mh-text)] leading-tight">
-                QuickTube YouTube Downloader
+                Downloader
               </h4>
               <p className="text-[12px] text-[var(--mh-text-muted)] mt-0.5">
                 Version 2.0.0 · 4K/8K Video, Playlists, Channels &amp; Audio

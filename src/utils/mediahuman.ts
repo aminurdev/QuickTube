@@ -56,10 +56,10 @@ export const VIDEO_FORMAT_OPTIONS: {
 }[] = [
   {
     id: "ORIGINAL_MP4",
-    label: "Original quality (MP4)",
-    short: "Original (MP4)",
+    label: "Original MP4 or WebM",
+    short: "Original MP4 or WebM",
     ext: "mp4",
-    hint: "Fastest · no re-encoding when H.264/MP4 is available",
+    hint: "Fastest · no re-encoding when original quality is available",
   },
   {
     id: "ORIGINAL_WEBM",
