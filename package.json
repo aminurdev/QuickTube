@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "build:installer": "tauri build --no-bundle && \"C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe\" installer\\QuickTube.iss"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

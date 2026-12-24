@@ -1,6 +1,7 @@
 # ---- Build output ----
 node_modules/
 dist/
+dist-installer/
 src-tauri/target/
 build/
 /captures
