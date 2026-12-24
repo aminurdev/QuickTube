@@ -324,7 +324,7 @@ impl Database {
         if let Some(pu) = page_url {
             if !pu.is_empty() {
                 let sql = format!(
-                    "SELECT {} FROM downloads WHERE deleted_at = 0 AND page_url = ?1 AND COALESCE(quality,'') = COALESCE(?2,'') AND status != 'FAILED' ORDER BY created_at DESC LIMIT 1",
+                    "SELECT {} FROM downloads WHERE page_url = ?1 AND COALESCE(quality,'') = COALESCE(?2,'') AND ((status = 'COMPLETED') OR (deleted_at = 0 AND status != 'FAILED')) ORDER BY created_at DESC LIMIT 1",
                     Self::DOWNLOAD_COLS
                 );
                 if let Ok(Some(task)) = conn
@@ -340,7 +340,7 @@ impl Database {
             }
         }
         let sql = format!(
-            "SELECT {} FROM downloads WHERE deleted_at = 0 AND title = ?1 AND COALESCE(quality,'') = COALESCE(?2,'') AND status != 'FAILED' ORDER BY created_at DESC LIMIT 1",
+            "SELECT {} FROM downloads WHERE title = ?1 AND COALESCE(quality,'') = COALESCE(?2,'') AND ((status = 'COMPLETED') OR (deleted_at = 0 AND status != 'FAILED')) ORDER BY created_at DESC LIMIT 1",
             Self::DOWNLOAD_COLS
         );
         conn.query_row(&sql, params![title, quality], Self::row_to_download)

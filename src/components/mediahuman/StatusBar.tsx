@@ -45,6 +45,7 @@ export const StatusBar: React.FC = () => {
     settings,
     updateSettings,
     isDark,
+    items,
     counts,
     selectedUids,
     activeCount,
@@ -58,6 +59,10 @@ export const StatusBar: React.FC = () => {
     addTrackedNewToQueue,
     setModal,
   } = useDownloader();
+
+  const clearableCount = items.filter(
+    (i) => i.state !== "DOWNLOADING" && i.state !== "MERGING" && i.state !== "QUEUED",
+  ).length;
 
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -140,8 +145,10 @@ export const StatusBar: React.FC = () => {
               />
               <MenuDivider />
               <MenuItem
-                label="Clear list"
-                disabled={counts.ALL === 0}
+                label={
+                  activeCount > 0 ? "Clear list (keeps active)" : "Clear list"
+                }
+                disabled={clearableCount === 0}
                 danger
                 onClick={() => {
                   setOpenMenu(null);

@@ -61,26 +61,37 @@ pub async fn install_ffmpeg(state: State<'_, AppState>) -> Result<String, String
     state.ytdlp.install_ffmpeg().await
 }
 
+#[cfg(windows)]
+fn to_explorer_path(p: &std::path::Path) -> String {
+    let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = resolved.to_string_lossy().to_string();
+    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    stripped.replace('/', "\\")
+}
+
 #[tauri::command]
 pub fn show_in_folder(path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
+    let trimmed = path.trim();
+    let p = std::path::Path::new(trimmed);
     #[cfg(windows)]
     {
-        if p.is_file() {
+        if !trimmed.is_empty() && p.is_file() {
+            let clean = to_explorer_path(p);
             std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{}", path))
+                .raw_arg(format!("/select,\"{}\"", clean))
                 .spawn()
                 .map_err(|e| e.to_string())?;
         } else {
-            let dir = if p.is_dir() {
+            let dir = if !trimmed.is_empty() && p.is_dir() {
                 p.to_path_buf()
+            } else if let Some(parent) = p.parent().filter(|x| x.is_dir()) {
+                parent.to_path_buf()
             } else {
-                p.parent()
-                    .map(|x| x.to_path_buf())
-                    .unwrap_or_else(paths::default_download_dir)
+                paths::default_download_dir()
             };
+            let clean = to_explorer_path(&dir);
             std::process::Command::new("explorer.exe")
-                .arg(dir)
+                .raw_arg(format!("\"{}\"", clean))
                 .spawn()
                 .map_err(|e| e.to_string())?;
         }

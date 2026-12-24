@@ -46,6 +46,13 @@ import {
   VIDEO_FORMAT_OPTIONS,
 } from "../utils/mediahuman";
 
+export interface PlayerMedia {
+  title: string;
+  filePath: string;
+  isVideo: boolean;
+  artwork: string | null;
+}
+
 export type ActiveModal =
   | null
   | { type: "preferences"; tab?: string }
@@ -57,7 +64,6 @@ export type ActiveModal =
   | { type: "clip"; uid: string }
   | { type: "search"; initialQuery?: string }
   | { type: "playlistPicker"; url: string; isChannel?: boolean }
-  | { type: "player"; title: string; filePath: string; isVideo: boolean; artwork: string | null }
   | { type: "about" };
 
 interface ToastState {
@@ -130,7 +136,9 @@ interface DownloaderContextValue {
   clearList: (mode: "completed" | "existing" | "failed" | "selected" | "all") => Promise<void>;
 
   // Utilities
-  openFileInPlayer: (item: { title: string; filePath: string; isVideo: boolean; artwork: string | null }) => void;
+  playerMedia: PlayerMedia | null;
+  openFileInPlayer: (item: PlayerMedia) => void;
+  closePlayer: () => void;
   locateFile: (path: string) => Promise<void>;
   openSystemFile: (path: string) => Promise<void>;
   openInBrowser: (url: string) => void;
@@ -262,6 +270,7 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [trackingChecking, setTrackingChecking] = useState(false);
 
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [playerMedia, setPlayerMedia] = useState<PlayerMedia | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [pendingAfterAction, setPendingAfterAction] = useState<PendingAfterAction | null>(null);
@@ -435,6 +444,9 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // If linked to a paused/failed backend task and not forcing a fresh re-download
       if (item.taskId != null && !force && (item.state === "PAUSED" || item.state === "FAILED")) {
+        setItems((prev) =>
+          prev.map((it) => (it.uid === uid ? { ...it, state: "QUEUED", error: null } : it)),
+        );
         if (isTauriRuntime()) {
           await api.resumeDownload(item.taskId).catch(() => {});
         }
@@ -449,6 +461,17 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (item.state === "EXISTS" && !force) {
         showToast("Already downloaded. Right-click → Force download to re-download.");
         return;
+      }
+
+      // If retrying/re-enqueueing a previously failed or paused backend task, remove the old DB row
+      // so it never lingers as a ghost item in the Failed list!
+      if (item.taskId != null && item.state !== "COMPLETED" && isTauriRuntime()) {
+        const oldTaskId = item.taskId;
+        hiddenTaskIdsRef.current.add(oldTaskId);
+        setItems((prev) =>
+          prev.map((it) => (it.uid === uid ? { ...it, taskId: null, error: null } : it)),
+        );
+        await api.removeDownloads([oldTaskId], false).catch(() => {});
       }
 
       const st = settingsRef.current;
@@ -568,22 +591,25 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         const taskId = await api.enqueueDownload(req);
         setItems((prev) =>
-          prev.map((it) =>
-            it.uid === uid
-              ? {
-                  ...it,
-                  details,
-                  taskId,
-                  state: "QUEUED",
-                  error: null,
-                  qualityLabel,
-                  totalBytes:
-                    Math.max(0, chosen.sizeBytes) +
-                    (item.audioOnly ? 0 : Math.max(0, chosen.audioSizeBytes)),
-                  downloadedBytes: 0,
-                }
-              : it,
-          ),
+          prev
+            // Drop any synthetic unlinked row created if downloads-updated fired before enqueueDownload returned
+            .filter((it) => it.uid === uid || it.taskId !== taskId)
+            .map((it) =>
+              it.uid === uid
+                ? {
+                    ...it,
+                    details,
+                    taskId,
+                    state: "QUEUED",
+                    error: null,
+                    qualityLabel,
+                    totalBytes:
+                      Math.max(0, chosen.sizeBytes) +
+                      (item.audioOnly ? 0 : Math.max(0, chosen.audioSizeBytes)),
+                    downloadedBytes: 0,
+                  }
+                : it,
+            ),
         );
       } catch (e: unknown) {
         setItems((prev) =>
@@ -679,16 +705,6 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!cleaned.length) {
         showToast("No valid video links found", "error");
         return;
-      }
-
-      // Single playlist link pasted directly -> open interactive bulk-selectable Playlist Picker!
-      if (cleaned.length === 1 && !opts?.fromPlaylist && opts?.expandPlaylist !== true) {
-        const only = cleaned[0];
-        const kind = classifyLink(only);
-        if (kind === "PLAYLIST" || kind === "CHANNEL") {
-          setModal({ type: "playlistPicker", url: only, isChannel: kind === "CHANNEL" });
-          return;
-        }
       }
 
       const singleItemsToResolve: { uid: string; url: string; audioOnly: boolean }[] = [];
@@ -898,8 +914,7 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const urls = extractUrls(text);
       if (!urls.length) {
-        showToast("Clipboard doesn't contain a video link. Use Add multiple links or paste a URL.");
-        setModal({ type: "multipleLinks" });
+        showToast("Copy a video link first, then click Paste link or press Ctrl+V");
         return;
       }
       lastClipboardRef.current = text;
@@ -1118,8 +1133,10 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!item) return;
     if (item.taskId != null) {
       hiddenTaskIdsRef.current.add(item.taskId);
-      if (item.state === "DOWNLOADING" || item.state === "QUEUED") {
-        await api.pauseDownload(item.taskId).catch(() => {});
+      if (isTauriRuntime()) {
+        if (item.state !== "COMPLETED") {
+          await api.removeDownloads([item.taskId], false).catch(() => {});
+        }
       }
     }
     setItems((prev) =>
@@ -1142,8 +1159,15 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     async (uid: string) => {
       const item = itemsRef.current.find((i) => i.uid === uid);
       if (!item || !item.url) return;
+      if (item.taskId != null && item.state !== "COMPLETED" && isTauriRuntime()) {
+        const oldTaskId = item.taskId;
+        hiddenTaskIdsRef.current.add(oldTaskId);
+        await api.removeDownloads([oldTaskId], false).catch(() => {});
+      }
       setItems((prev) =>
-        prev.map((it) => (it.uid === uid ? { ...it, state: "LOADING", error: null } : it)),
+        prev.map((it) =>
+          it.uid === uid ? { ...it, taskId: null, state: "LOADING", error: null } : it,
+        ),
       );
       await resolveQueueItem(uid, item.url, item.audioOnly);
     },
@@ -1165,17 +1189,8 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (taskIds.length && isTauriRuntime()) {
       taskIds.forEach((id) => hiddenTaskIdsRef.current.add(id));
-      if (deleteFile) {
-        await api.removeDownloads(taskIds, true).catch(() => {});
-      } else {
-        // Keep completed files on disk; abort active tasks if removed from queue
-        const activeOrIncomplete = toRemove
-          .filter((i) => i.taskId != null && i.state !== "COMPLETED")
-          .map((i) => i.taskId as number);
-        if (activeOrIncomplete.length) {
-          await api.removeDownloads(activeOrIncomplete, false).catch(() => {});
-        }
-      }
+      // Always persist removal in DB: deleteFile=false soft-deletes completed items (keeping files on disk & history)
+      await api.removeDownloads(taskIds, deleteFile).catch(() => {});
     }
   }, []);
 
@@ -1209,7 +1224,12 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const clearList = useCallback(
     async (mode: "completed" | "existing" | "failed" | "selected" | "all") => {
       const current = itemsRef.current;
+      const isActiveDownload = (s: QueueItemState) =>
+        s === "DOWNLOADING" || s === "MERGING" || s === "QUEUED";
+
       let targets: string[] = [];
+      let keptActiveCount = 0;
+
       if (mode === "completed") {
         targets = current.filter((i) => i.state === "COMPLETED").map((i) => i.uid);
       } else if (mode === "existing") {
@@ -1219,11 +1239,26 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       } else if (mode === "selected") {
         targets = Array.from(selectedUids);
       } else {
-        targets = current.map((i) => i.uid);
+        keptActiveCount = current.filter((i) => isActiveDownload(i.state)).length;
+        targets = current.filter((i) => !isActiveDownload(i.state)).map((i) => i.uid);
       }
-      if (!targets.length) return;
+
+      if (!targets.length) {
+        if (mode === "all" && keptActiveCount > 0) {
+          showToast(
+            `Active download${keptActiveCount === 1 ? " is" : "s are"} running and kept in list`,
+          );
+        }
+        return;
+      }
       await removeItems(targets, false);
-      showToast(`Removed ${targets.length} item${targets.length === 1 ? "" : "s"} from list`);
+      if (keptActiveCount > 0) {
+        showToast(
+          `Cleared ${targets.length} item${targets.length === 1 ? "" : "s"} (kept ${keptActiveCount} active download${keptActiveCount === 1 ? "" : "s"})`,
+        );
+      } else {
+        showToast(`Removed ${targets.length} item${targets.length === 1 ? "" : "s"} from list`);
+      }
     },
     [removeItems, selectedUids, showToast],
   );
@@ -1443,12 +1478,13 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   // Utility actions
-  const openFileInPlayer = useCallback(
-    (info: { title: string; filePath: string; isVideo: boolean; artwork: string | null }) => {
-      setModal({ type: "player", ...info });
-    },
-    [],
-  );
+  const openFileInPlayer = useCallback((info: PlayerMedia) => {
+    setPlayerMedia(info);
+  }, []);
+
+  const closePlayer = useCallback(() => {
+    setPlayerMedia(null);
+  }, []);
 
   const locateFile = useCallback(async (path: string) => {
     if (!isTauriRuntime()) return;
@@ -1604,9 +1640,29 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     };
 
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (typing || modal) return;
+      const text = e.clipboardData?.getData("text/plain") || "";
+      const urls = extractUrls(text);
+      if (urls.length > 0) {
+        e.preventDefault();
+        lastClipboardRef.current = text;
+        addUrls(urls);
+      }
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, selectedUids, clearSelection, pasteFromClipboard, selectAllVisible, removeItems]);
+    window.addEventListener("paste", onWindowPaste);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("paste", onWindowPaste);
+    };
+  }, [modal, selectedUids, clearSelection, pasteFromClipboard, selectAllVisible, removeItems, addUrls]);
 
   const value = useMemo<DownloaderContextValue>(
     () => ({
@@ -1645,7 +1701,9 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pauseAll,
       stopWaiting,
       clearList,
+      playerMedia,
       openFileInPlayer,
+      closePlayer,
       locateFile,
       openSystemFile,
       openInBrowser,
@@ -1703,7 +1761,9 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pauseAll,
       stopWaiting,
       clearList,
+      playerMedia,
       openFileInPlayer,
+      closePlayer,
       locateFile,
       openSystemFile,
       openInBrowser,

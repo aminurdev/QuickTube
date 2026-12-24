@@ -69,7 +69,6 @@ impl DownloadEngine {
                         .update_download_status(t.id, DownloadStatus::Queued, None);
                 }
             }
-            engine.import_download_folder().await;
             engine.reschedule().await;
 
             // Reactive + periodic scheduler for queued & "Download later" tasks
@@ -117,6 +116,7 @@ impl DownloadEngine {
         self.batch_state.lock().unwrap().clone()
     }
 
+    #[allow(dead_code)]
     pub async fn import_download_folder(&self) {
         let settings = self.db.load_settings();
         let root = if settings.download_dir.trim().is_empty() {

@@ -102,6 +102,16 @@ export const TopToolbar: React.FC = () => {
                     type="text"
                     value={quickUrl}
                     onChange={(e) => setQuickUrl(e.target.value)}
+                    onPaste={(e) => {
+                      const text = e.clipboardData.getData("text/plain");
+                      const urls = extractUrls(text);
+                      if (urls.length > 0) {
+                        e.preventDefault();
+                        setQuickUrl("");
+                        setQuickAddOpen(false);
+                        addUrls(urls);
+                      }
+                    }}
                     placeholder="Paste URL or search YouTube…"
                     className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
                   />

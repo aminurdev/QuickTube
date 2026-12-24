@@ -227,11 +227,14 @@ export function normalizeUrl(raw: string): string {
 }
 
 export function extractUrls(text: string): string[] {
-  const matches = text.match(/https?:\/\/[^\s<>"'`]+/gi) ?? [];
+  const matches =
+    text.match(
+      /(?:https?:\/\/[^\s<>"'`]+|\b(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|soundcloud\.com|twitch\.tv|reddit\.com|dailymotion\.com|bilibili\.com|rumble\.com|kick\.com)\/[^\s<>"'`]+)/gi,
+    ) ?? [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const m of matches) {
-    const clean = m.replace(/[),.;!?]+$/, "");
+    const clean = normalizeUrl(m.replace(/[),.;!?]+$/, ""));
     if (!seen.has(clean)) {
       seen.add(clean);
       out.push(clean);

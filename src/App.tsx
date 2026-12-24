@@ -17,7 +17,7 @@ import { TrackingModal } from "./components/mediahuman/TrackingModal";
 import { DownloaderProvider, useDownloader } from "./state/DownloaderContext";
 
 const MainWindow: React.FC = () => {
-  const { modal, toast, pendingAfterAction, cancelAfterAction } = useDownloader();
+  const { modal, playerMedia, toast, pendingAfterAction, cancelAfterAction } = useDownloader();
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[var(--mh-window-bg)] text-[var(--mh-text)] relative">
@@ -82,15 +82,17 @@ const MainWindow: React.FC = () => {
       {modal?.type === "playlistPicker" && (
         <PlaylistPickerModal url={modal.url} isChannel={modal.isChannel} />
       )}
-      {modal?.type === "player" && (
+      {modal?.type === "about" && <AboutModal />}
+
+      {/* Non-blocking Floating Movable & Resizable Video/Audio Player */}
+      {playerMedia && (
         <PlayerModal
-          title={modal.title}
-          filePath={modal.filePath}
-          isVideo={modal.isVideo}
-          artwork={modal.artwork}
+          title={playerMedia.title}
+          filePath={playerMedia.filePath}
+          isVideo={playerMedia.isVideo}
+          artwork={playerMedia.artwork}
         />
       )}
-      {modal?.type === "about" && <AboutModal />}
     </div>
   );
 };

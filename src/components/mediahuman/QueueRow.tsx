@@ -563,7 +563,11 @@ export const QueueRow: React.FC<QueueRowProps> = ({
         ) : item.state === "FAILED" ? (
           <button
             type="button"
-            onClick={() => (item.details ? startItem(item.uid, true) : retryItemResolve(item.uid))}
+            onClick={() =>
+              item.details || item.taskId != null
+                ? startItem(item.uid, true)
+                : retryItemResolve(item.uid)
+            }
             title="Retry download"
             className="mh-icon-btn w-[34px] h-[34px] rounded-full bg-[var(--mh-danger)]/15 border border-[var(--mh-danger)]/40 text-[var(--mh-danger)] hover:bg-[var(--mh-danger)] hover:text-white flex items-center justify-center"
           >

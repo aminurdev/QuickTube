@@ -16,7 +16,7 @@ export const FilterBar: React.FC = () => {
   const { settings, filterTab, setFilterTab, counts, searchFilter, setSearchFilter } =
     useDownloader();
 
-  if (!settings.showFilterPanel) return null;
+  if (!settings.showFilterPanel || counts.ALL === 0) return null;
 
   return (
     <div className="shrink-0 h-[34px] px-3 bg-[var(--mh-filter-bg)] border-b border-[var(--mh-row-border)] flex items-center justify-between gap-2 select-none">

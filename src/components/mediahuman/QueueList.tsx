@@ -1,14 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
-  ClipboardPaste,
   Copy,
   ExternalLink,
   Film,
   FolderOpen,
   Globe,
   Link2,
-  ListPlus,
   Music,
   Pause,
   Play,
@@ -29,23 +27,6 @@ interface ContextMenuState {
   y: number;
   target: QueueItem;
 }
-
-const SUPPORTED_SITES = [
-  "YouTube",
-  "YouTube Music",
-  "Vimeo",
-  "TikTok",
-  "Instagram",
-  "X / Twitter",
-  "Facebook",
-  "SoundCloud",
-  "Twitch",
-  "Reddit",
-  "Bilibili",
-  "Dailymotion",
-  "Rumble",
-  "Kick",
-];
 
 export const QueueList: React.FC = () => {
   const {
@@ -187,87 +168,81 @@ export const QueueList: React.FC = () => {
       )}
 
       {items.length === 0 ? (
-        /* Authentic MediaHuman Clean Empty Dropzone */
+        /* Clean, Minimal MediaHuman Empty Canvas */
         <div
           onClick={(e) => e.stopPropagation()}
           className="h-full flex flex-col items-center justify-center px-6 py-8 text-center"
         >
-          <div className="w-[62px] h-[62px] rounded-2xl bg-[var(--mh-accent-soft)] border border-[var(--mh-accent-border)] flex items-center justify-center mb-4">
-            <ArrowDown className="w-7 h-7 text-[var(--mh-accent)] stroke-[2.2]" />
-          </div>
-          <h2 className="text-[16px] font-semibold text-[var(--mh-text)] mb-1">
-            Paste link or drag &amp; drop a video URL here
-          </h2>
-          <p className="text-[12.5px] text-[var(--mh-text-muted)] max-w-[440px] mb-5">
-            Copy a YouTube video, playlist, or channel link from your browser and click{" "}
-            <strong className="text-[var(--mh-text)]">Paste link</strong> or press{" "}
-            <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--mh-pill-border)] text-[11px] font-mono">
-              Ctrl+V
-            </kbd>
-          </p>
-
-          {/* Direct quick URL or YouTube Search bar */}
-          <form
-            onSubmit={submitEmptyInput}
-            className="w-full max-w-[490px] flex items-center gap-1.5 mb-3"
-          >
-            <div className="flex-1 flex items-center gap-2 h-[36px] px-3 rounded-lg bg-[var(--mh-input-bg)] border border-[var(--mh-pill-border)] focus-within:border-[var(--mh-accent)] shadow-2xs">
-              <Link2 className="w-4 h-4 text-[var(--mh-text-subtle)] shrink-0" />
-              <input
-                type="text"
-                value={emptyUrl}
-                onChange={(e) => setEmptyUrl(e.target.value)}
-                placeholder="Paste URL or search YouTube…"
-                className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={!emptyUrl.trim()}
-              className="h-[36px] px-4 rounded-lg bg-[var(--mh-accent)] hover:bg-[var(--mh-accent-hover)] text-white text-[12.5px] font-semibold disabled:opacity-40 cursor-pointer"
-            >
-              {looksLikeUrl(emptyUrl.trim()) || extractUrls(emptyUrl).length > 0 ? "Add URL" : "Search"}
-            </button>
-          </form>
-
-          {/* Quick action buttons */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-7">
+          <div className="w-full max-w-[460px] rounded-2xl border border-dashed border-[var(--mh-pill-border)] bg-[var(--surface-low)]/50 px-6 py-8 flex flex-col items-center">
             <button
               type="button"
               onClick={() => pasteFromClipboard(false)}
-              className="mh-pill-btn h-[31px] px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[var(--mh-text)]"
+              title="Click to paste link from clipboard (Ctrl+V)"
+              className="w-12 h-12 rounded-full bg-[var(--mh-accent-soft)] hover:bg-[var(--mh-accent)] text-[var(--mh-accent)] hover:text-white border border-[var(--mh-accent-border)] flex items-center justify-center mb-3.5 transition-colors cursor-pointer"
             >
-              <ClipboardPaste className="w-3.5 h-3.5 text-[var(--mh-accent)]" />
-              Paste from clipboard
+              <ArrowDown className="w-5 h-5 stroke-[2.4]" />
             </button>
-            <button
-              type="button"
-              onClick={() => setModal({ type: "search" })}
-              className="mh-pill-btn h-[31px] px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[var(--mh-text)]"
-            >
-              <Search className="w-3.5 h-3.5 text-[var(--mh-accent)]" />
-              Search YouTube
-            </button>
-            <button
-              type="button"
-              onClick={() => setModal({ type: "multipleLinks" })}
-              className="mh-pill-btn h-[31px] px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[var(--mh-text)]"
-            >
-              <ListPlus className="w-3.5 h-3.5 text-[var(--mh-accent)]" />
-              Add multiple links…
-            </button>
-          </div>
 
-          {/* Supported sites pills */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[540px]">
-            {SUPPORTED_SITES.map((site) => (
-              <span
-                key={site}
-                className="px-2 py-0.5 rounded-full bg-[var(--surface-low)] border border-[var(--mh-row-border)] text-[10.5px] text-[var(--mh-text-subtle)]"
+            <h2 className="text-[15px] font-semibold text-[var(--mh-text)] mb-1">
+              Paste a link to start downloading
+            </h2>
+            <p className="text-[12px] text-[var(--mh-text-muted)] mb-5">
+              Press{" "}
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--mh-pill-border)] text-[10.5px] font-mono text-[var(--mh-text)]">
+                Ctrl+V
+              </kbd>
+              , click <strong className="text-[var(--mh-text)]">Paste link</strong>, or drag &amp; drop a URL here
+            </p>
+
+            {/* Single direct URL paste / YouTube search bar */}
+            <form onSubmit={submitEmptyInput} className="w-full flex items-center gap-1.5">
+              <div className="flex-1 flex items-center gap-2 h-[36px] px-3 rounded-lg bg-[var(--mh-input-bg)] border border-[var(--mh-pill-border)] focus-within:border-[var(--mh-accent)]">
+                <Link2 className="w-3.5 h-3.5 text-[var(--mh-text-subtle)] shrink-0" />
+                <input
+                  type="text"
+                  value={emptyUrl}
+                  onChange={(e) => setEmptyUrl(e.target.value)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData("text/plain");
+                    const urls = extractUrls(text);
+                    if (urls.length > 0) {
+                      e.preventDefault();
+                      setEmptyUrl("");
+                      addUrls(urls);
+                    }
+                  }}
+                  placeholder="Paste video URL or search YouTube…"
+                  className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!emptyUrl.trim()}
+                className="h-[36px] px-3.5 rounded-lg bg-[var(--mh-accent)] hover:bg-[var(--mh-accent-hover)] text-white text-[12px] font-semibold disabled:opacity-40 cursor-pointer shrink-0"
               >
-                {site}
-              </span>
-            ))}
+                {looksLikeUrl(emptyUrl.trim()) || extractUrls(emptyUrl).length > 0 ? "Add" : "Search"}
+              </button>
+            </form>
+
+            {/* Subtle secondary links */}
+            <div className="mt-4 flex items-center gap-3 text-[11.5px] text-[var(--mh-text-muted)]">
+              <button
+                type="button"
+                onClick={() => setModal({ type: "search" })}
+                className="hover:text-[var(--mh-accent)] transition-colors cursor-pointer inline-flex items-center gap-1"
+              >
+                <Search className="w-3 h-3" />
+                Search YouTube
+              </button>
+              <span className="text-[var(--mh-pill-border)]">·</span>
+              <button
+                type="button"
+                onClick={() => setModal({ type: "multipleLinks" })}
+                className="hover:text-[var(--mh-accent)] transition-colors cursor-pointer"
+              >
+                Add multiple links
+              </button>
+            </div>
           </div>
         </div>
       ) : filteredItems.length === 0 ? (
