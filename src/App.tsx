@@ -1,12 +1,15 @@
 import React from "react";
 import { AboutModal } from "./components/mediahuman/AboutModal";
+import { ClipModal } from "./components/mediahuman/ClipModal";
 import { FilterBar } from "./components/mediahuman/FilterBar";
 import { FormatModal } from "./components/mediahuman/FormatModal";
 import { HistoryModal } from "./components/mediahuman/HistoryModal";
 import { MultipleLinksModal } from "./components/mediahuman/MultipleLinksModal";
 import { PlayerModal } from "./components/mediahuman/PlayerModal";
+import { PlaylistPickerModal } from "./components/mediahuman/PlaylistPickerModal";
 import { PreferencesModal } from "./components/mediahuman/PreferencesModal";
 import { QueueList } from "./components/mediahuman/QueueList";
+import { SearchModal } from "./components/mediahuman/SearchModal";
 import { StatusBar } from "./components/mediahuman/StatusBar";
 import { TagEditorModal } from "./components/mediahuman/TagEditorModal";
 import { TopToolbar } from "./components/mediahuman/TopToolbar";
@@ -74,6 +77,11 @@ const MainWindow: React.FC = () => {
       {modal?.type === "multipleLinks" && <MultipleLinksModal />}
       {modal?.type === "history" && <HistoryModal />}
       {modal?.type === "tags" && <TagEditorModal uid={modal.uid} />}
+      {modal?.type === "clip" && <ClipModal uid={modal.uid} />}
+      {modal?.type === "search" && <SearchModal initialQuery={modal.initialQuery} />}
+      {modal?.type === "playlistPicker" && (
+        <PlaylistPickerModal url={modal.url} isChannel={modal.isChannel} />
+      )}
       {modal?.type === "player" && (
         <PlayerModal
           title={modal.title}

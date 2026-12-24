@@ -11,11 +11,12 @@ import {
   Pause,
   Play,
   RotateCw,
+  Scissors,
   Search,
   Tag,
   X,
 } from "lucide-react";
-import { formatBytes, formatDuration, formatSpeed } from "../../api";
+import { formatBytes, formatDuration, formatDurationMs, formatSpeed } from "../../api";
 import { useDownloader } from "../../state/DownloaderContext";
 import type { DownloadOption, QueueItem } from "../../types";
 import { formatEta, formatQualityShort } from "../../utils/mediahuman";
@@ -159,14 +160,16 @@ export const QueueRow: React.FC<QueueRowProps> = ({
           </span>
         )}
 
-        {/* Bottom-left playlist indicator */}
-        {item.fromPlaylist && item.chapterIndex == null && (
+        {/* Bottom-left platform / playlist badge (iconic MediaHuman corner badge) */}
+        {item.fromPlaylist && item.chapterIndex == null ? (
           <span
             title={item.playlistTitle ? `From playlist: ${item.playlistTitle}` : "Part of a playlist"}
-            className="absolute bottom-1 left-1 w-[18px] h-[18px] rounded bg-black/70 text-white flex items-center justify-center"
+            className="absolute bottom-1 left-1 w-[18px] h-[18px] rounded bg-black/75 text-white flex items-center justify-center"
           >
             <ListVideo className="w-3 h-3" />
           </span>
+        ) : (
+          <PlatformMiniBadge host={item.sourceHost} />
         )}
 
         {/* Bottom-right duration badge */}
@@ -347,6 +350,20 @@ export const QueueRow: React.FC<QueueRowProps> = ({
               <div className="flex items-center gap-1 flex-wrap">
                 {modeOptions.map((opt) => {
                   const active = opt.id === item.selectedOptionId;
+                  const supTag =
+                    opt.kind === "VIDEO"
+                      ? opt.height >= 4320
+                        ? "8K"
+                        : opt.height >= 1440
+                        ? "4K"
+                        : opt.height >= 720
+                        ? "HD"
+                        : null
+                      : null;
+                  const baseLabel =
+                    opt.kind === "VIDEO" && opt.height > 0
+                      ? `${opt.height}p`
+                      : formatQualityShort(opt);
                   return (
                     <button
                       key={opt.id}
@@ -355,13 +372,22 @@ export const QueueRow: React.FC<QueueRowProps> = ({
                         e.stopPropagation();
                         selectItemOption(item.uid, opt.id);
                       }}
-                      className={`h-[19px] px-1.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`h-[21px] px-2 rounded-full text-[11px] font-semibold inline-flex items-baseline gap-0.5 transition-colors cursor-pointer border ${
                         active
-                          ? "bg-[var(--mh-accent)] text-white shadow-2xs"
-                          : "bg-[var(--surface)] text-[var(--mh-text-muted)] hover:text-[var(--mh-text)] hover:bg-[var(--surface-high)]"
+                          ? "bg-[var(--mh-text-muted)] text-white border-transparent shadow-2xs"
+                          : "bg-[var(--mh-pill-bg)] text-[var(--mh-text)] border-[var(--mh-pill-border)] hover:border-[var(--mh-accent)]"
                       }`}
                     >
-                      {formatQualityShort(opt)}
+                      <span>{baseLabel}</span>
+                      {supTag && (
+                        <sup
+                          className={`text-[8.5px] font-extrabold leading-none ml-0.5 ${
+                            active ? "text-white/95" : "text-[#e5243b]"
+                          }`}
+                        >
+                          {supTag}
+                        </sup>
+                      )}
                     </button>
                   );
                 })}
@@ -370,6 +396,21 @@ export const QueueRow: React.FC<QueueRowProps> = ({
               <span className="text-[11.5px] text-[var(--mh-text-muted)]">
                 {item.qualityLabel || (item.audioOnly ? "Audio" : "Best quality")}
               </span>
+            )}
+
+            {item.clipEndMs > item.clipStartMs && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setModal({ type: "clip", uid: item.uid });
+                }}
+                title="Edit clip range"
+                className="h-[20px] px-2 rounded-full bg-[var(--mh-accent-soft)] text-[var(--mh-accent)] text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Scissors className="w-2.5 h-2.5" />
+                {formatDurationMs(item.clipStartMs)}–{formatDurationMs(item.clipEndMs)}
+              </button>
             )}
 
             {item.totalBytes > 0 && (
@@ -407,6 +448,22 @@ export const QueueRow: React.FC<QueueRowProps> = ({
             className="mh-icon-btn w-[28px] h-[28px] rounded-full border border-[var(--mh-pill-border)] bg-[var(--mh-pill-bg)] hover:border-[var(--mh-accent)] hover:text-[var(--mh-accent)] text-[var(--mh-text-muted)] flex items-center justify-center"
           >
             <ListTree className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Cut / trim clip button */}
+        {canEdit && item.durationSec > 0 && (
+          <button
+            type="button"
+            onClick={() => setModal({ type: "clip", uid: item.uid })}
+            title="Cut / trim a clip from this video"
+            className={`mh-icon-btn w-[28px] h-[28px] rounded-full border flex items-center justify-center transition-opacity ${
+              item.clipEndMs > item.clipStartMs
+                ? "border-[var(--mh-accent)] bg-[var(--mh-accent-soft)] text-[var(--mh-accent)]"
+                : "border-[var(--mh-pill-border)] bg-[var(--mh-pill-bg)] hover:border-[var(--mh-accent)] hover:text-[var(--mh-accent)] text-[var(--mh-text-muted)] opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5" />
           </button>
         )}
 
@@ -535,4 +592,51 @@ export const QueueRow: React.FC<QueueRowProps> = ({
       </div>
     </div>
   );
+};
+
+const PlatformMiniBadge: React.FC<{ host: string }> = ({ host }) => {
+  const h = (host || "").toLowerCase();
+  if (h.includes("youtube") || h.includes("youtu.be")) {
+    return (
+      <span className="absolute bottom-1 left-1 w-[18px] h-[14px] rounded-[3px] bg-[#FF0000] text-white flex items-center justify-center shadow-xs">
+        <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
+      </span>
+    );
+  }
+  if (h.includes("vimeo")) {
+    return (
+      <span className="absolute bottom-1 left-1 px-1 h-[15px] rounded-[3px] bg-[#1AB7EA] text-white text-[9px] font-extrabold leading-[15px] shadow-xs">
+        v
+      </span>
+    );
+  }
+  if (h.includes("soundcloud")) {
+    return (
+      <span className="absolute bottom-1 left-1 px-1 h-[15px] rounded-[3px] bg-[#FF5500] text-white text-[9px] font-extrabold leading-[15px] shadow-xs">
+        SC
+      </span>
+    );
+  }
+  if (h.includes("tiktok")) {
+    return (
+      <span className="absolute bottom-1 left-1 px-1 h-[15px] rounded-[3px] bg-[#111111] text-white text-[9px] font-extrabold leading-[15px] shadow-xs">
+        TT
+      </span>
+    );
+  }
+  if (h.includes("instagram")) {
+    return (
+      <span className="absolute bottom-1 left-1 px-1 h-[15px] rounded-[3px] bg-[#E1306C] text-white text-[9px] font-extrabold leading-[15px] shadow-xs">
+        IG
+      </span>
+    );
+  }
+  if (h.includes("facebook") || h.includes("fb.")) {
+    return (
+      <span className="absolute bottom-1 left-1 px-1 h-[15px] rounded-[3px] bg-[#1877F2] text-white text-[9px] font-extrabold leading-[15px] shadow-xs">
+        f
+      </span>
+    );
+  }
+  return null;
 };

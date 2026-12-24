@@ -13,6 +13,8 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Scissors,
+  Search,
   Tag,
   Trash2,
   X,
@@ -147,9 +149,12 @@ export const QueueList: React.FC = () => {
     if (!raw) return;
     const urls = extractUrls(raw);
     const list = urls.length ? urls : looksLikeUrl(raw) ? [raw] : [];
-    if (!list.length) return;
     setEmptyUrl("");
-    await addUrls(list);
+    if (list.length) {
+      await addUrls(list);
+    } else {
+      setModal({ type: "search", initialQuery: raw });
+    }
   };
 
   // Multi-selection helper for context menu actions
@@ -201,10 +206,10 @@ export const QueueList: React.FC = () => {
             </kbd>
           </p>
 
-          {/* Direct quick URL bar */}
+          {/* Direct quick URL or YouTube Search bar */}
           <form
             onSubmit={submitEmptyInput}
-            className="w-full max-w-[480px] flex items-center gap-1.5 mb-3"
+            className="w-full max-w-[490px] flex items-center gap-1.5 mb-3"
           >
             <div className="flex-1 flex items-center gap-2 h-[36px] px-3 rounded-lg bg-[var(--mh-input-bg)] border border-[var(--mh-pill-border)] focus-within:border-[var(--mh-accent)] shadow-2xs">
               <Link2 className="w-4 h-4 text-[var(--mh-text-subtle)] shrink-0" />
@@ -212,7 +217,7 @@ export const QueueList: React.FC = () => {
                 type="text"
                 value={emptyUrl}
                 onChange={(e) => setEmptyUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=…"
+                placeholder="Paste URL or search YouTube…"
                 className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
               />
             </div>
@@ -221,12 +226,12 @@ export const QueueList: React.FC = () => {
               disabled={!emptyUrl.trim()}
               className="h-[36px] px-4 rounded-lg bg-[var(--mh-accent)] hover:bg-[var(--mh-accent-hover)] text-white text-[12.5px] font-semibold disabled:opacity-40 cursor-pointer"
             >
-              Add URL
+              {looksLikeUrl(emptyUrl.trim()) || extractUrls(emptyUrl).length > 0 ? "Add URL" : "Search"}
             </button>
           </form>
 
           {/* Quick action buttons */}
-          <div className="flex items-center gap-2 mb-7">
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-7">
             <button
               type="button"
               onClick={() => pasteFromClipboard(false)}
@@ -234,6 +239,14 @@ export const QueueList: React.FC = () => {
             >
               <ClipboardPaste className="w-3.5 h-3.5 text-[var(--mh-accent)]" />
               Paste from clipboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal({ type: "search" })}
+              className="mh-pill-btn h-[31px] px-3 rounded-lg flex items-center gap-1.5 text-[12px] font-medium text-[var(--mh-text)]"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--mh-accent)]" />
+              Search YouTube
             </button>
             <button
               type="button"
@@ -393,6 +406,20 @@ export const QueueList: React.FC = () => {
               setModal({ type: "tags", uid });
             }}
           />
+
+          {ctxMenu.target.state !== "COMPLETED" &&
+            ctxMenu.target.state !== "DOWNLOADING" &&
+            ctxMenu.target.durationSec > 0 && (
+              <CtxItem
+                icon={<Scissors className="w-3.5 h-3.5" />}
+                label="Cut / trim clip…"
+                onClick={() => {
+                  const uid = ctxMenu.target.uid;
+                  setCtxMenu(null);
+                  setModal({ type: "clip", uid });
+                }}
+              />
+            )}
 
           {ctxMenu.target.state !== "COMPLETED" && ctxMenu.target.state !== "DOWNLOADING" && (
             <CtxItem

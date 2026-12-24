@@ -44,7 +44,6 @@ export const PreferencesModal: React.FC<{ initialTab?: string }> = ({ initialTab
       : "general"),
   );
   const [updatingYtdlp, setUpdatingYtdlp] = useState(false);
-  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
 
   const pickFolder = async (field: "downloadDir" | "audioDownloadDir") => {
     if (!isTauriRuntime()) {
@@ -80,20 +79,6 @@ export const PreferencesModal: React.FC<{ initialTab?: string }> = ({ initialTab
       showToast(`Update failed: ${String(e)}`, "error", 4000);
     } finally {
       setUpdatingYtdlp(false);
-    }
-  };
-
-  const handleInstallFfmpeg = async () => {
-    if (installingFfmpeg || !isTauriRuntime()) return;
-    setInstallingFfmpeg(true);
-    try {
-      const ver = await api.installFfmpeg();
-      await refreshTools();
-      showToast(`FFmpeg installed (${ver})`, "success");
-    } catch (e: unknown) {
-      showToast(`Install failed: ${String(e)}`, "error", 4000);
-    } finally {
-      setInstallingFfmpeg(false);
     }
   };
 
@@ -524,30 +509,6 @@ export const PreferencesModal: React.FC<{ initialTab?: string }> = ({ initialTab
                       <RefreshCw className="w-3.5 h-3.5" />
                     )}
                     Update yt-dlp
-                  </button>
-                </div>
-
-                <div className="p-3 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[12.5px] font-semibold text-[var(--mh-text)]">FFmpeg processor</p>
-                    <p className="text-[11.5px] text-[var(--mh-text-muted)]">
-                      {tools?.ffmpegVersion
-                        ? `Installed · ${tools.ffmpegVersion}`
-                        : "Used for HD/4K merging, MP3/FLAC conversion & chapter splitting"}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleInstallFfmpeg}
-                    disabled={installingFfmpeg}
-                    className="mh-pill-btn h-[30px] px-3 rounded-md text-[12px] font-semibold flex items-center gap-1.5"
-                  >
-                    {installingFfmpeg ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Download className="w-3.5 h-3.5" />
-                    )}
-                    {tools?.ffmpegVersion ? "Reinstall" : "Install FFmpeg"}
                   </button>
                 </div>
               </div>

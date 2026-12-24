@@ -8,7 +8,9 @@ import {
   Link2,
   Music,
   Pause,
+  Play,
   Plus,
+  Search,
 } from "lucide-react";
 import { useDownloader } from "../../state/DownloaderContext";
 import { getToolbarFormatSummary } from "../../utils/mediahuman";
@@ -56,10 +58,13 @@ export const TopToolbar: React.FC = () => {
     if (!raw) return;
     const found = extractUrls(raw);
     const list = found.length ? found : looksLikeUrl(raw) ? [raw] : [];
-    if (!list.length) return;
     setQuickUrl("");
     setQuickAddOpen(false);
-    await addUrls(list);
+    if (list.length) {
+      await addUrls(list);
+    } else {
+      setModal({ type: "search", initialQuery: raw });
+    }
   };
 
   return (
@@ -97,7 +102,7 @@ export const TopToolbar: React.FC = () => {
                     type="text"
                     value={quickUrl}
                     onChange={(e) => setQuickUrl(e.target.value)}
-                    placeholder="Paste YouTube, playlist, or video URL…"
+                    placeholder="Paste URL or search YouTube…"
                     className="flex-1 bg-transparent text-[12.5px] outline-none text-[var(--mh-text)] placeholder:text-[var(--mh-text-subtle)]"
                   />
                 </div>
@@ -126,6 +131,16 @@ export const TopToolbar: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* YouTube Search button */}
+        <button
+          type="button"
+          onClick={() => setModal({ type: "search" })}
+          title="Search YouTube (Ctrl+L)"
+          className="mh-pill-btn h-[36px] w-[38px] rounded-lg flex items-center justify-center text-[var(--mh-text-muted)] hover:text-[var(--mh-text)]"
+        >
+          <Search className="w-[17px] h-[17px]" />
+        </button>
 
         {/* Tracking button (Binoculars) */}
         <button
@@ -159,13 +174,19 @@ export const TopToolbar: React.FC = () => {
           type="button"
           onClick={() => setModal({ type: "format" })}
           title="Choose output format and default quality"
-          className="mh-pill-btn h-[36px] px-3.5 rounded-lg flex items-center gap-2.5 min-w-[175px] max-w-[260px]"
+          className="mh-pill-btn h-[36px] pl-2 pr-3 rounded-lg flex items-center gap-2 min-w-[185px] max-w-[270px]"
         >
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              settings.audioOnlyMode ? "bg-amber-500" : "bg-[var(--mh-accent)]"
+            className={`w-6 h-5 rounded-md flex items-center justify-center shrink-0 text-white shadow-2xs ${
+              settings.audioOnlyMode ? "bg-[#FF6B00]" : "bg-[#E62117]"
             }`}
-          />
+          >
+            {settings.audioOnlyMode ? (
+              <Music className="w-3 h-3" />
+            ) : (
+              <Play className="w-3 h-3 fill-white ml-0.5" />
+            )}
+          </span>
           <div className="flex items-baseline gap-1.5 truncate flex-1 text-left">
             <span className="text-[12.5px] font-semibold text-[var(--mh-text)] truncate">
               {fmt.primary}

@@ -54,6 +54,9 @@ export type ActiveModal =
   | { type: "multipleLinks" }
   | { type: "history" }
   | { type: "tags"; uid: string }
+  | { type: "clip"; uid: string }
+  | { type: "search"; initialQuery?: string }
+  | { type: "playlistPicker"; url: string; isChannel?: boolean }
   | { type: "player"; title: string; filePath: string; isVideo: boolean; artwork: string | null }
   | { type: "about" };
 
@@ -112,6 +115,7 @@ interface DownloaderContextValue {
     uid: string,
     patch: Partial<Pick<QueueItem, "title" | "artist" | "album" | "year" | "trackNumber" | "thumbnail">>,
   ) => void;
+  setItemClip: (uid: string, startMs: number, endMs: number) => void;
   startItem: (uid: string, force?: boolean) => Promise<void>;
   pauseItem: (uid: string) => Promise<void>;
   resumeItem: (uid: string) => Promise<void>;
@@ -677,6 +681,16 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return;
       }
 
+      // Single playlist link pasted directly -> open interactive bulk-selectable Playlist Picker!
+      if (cleaned.length === 1 && !opts?.fromPlaylist && opts?.expandPlaylist !== true) {
+        const only = cleaned[0];
+        const kind = classifyLink(only);
+        if (kind === "PLAYLIST" || kind === "CHANNEL") {
+          setModal({ type: "playlistPicker", url: only, isChannel: kind === "CHANNEL" });
+          return;
+        }
+      }
+
       const singleItemsToResolve: { uid: string; url: string; audioOnly: boolean }[] = [];
 
       for (const url of cleaned) {
@@ -930,12 +944,9 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     async (uid: string) => {
       const item = itemsRef.current.find((i) => i.uid === uid);
       if (!item || !item.playlistUrl) return;
-      const plUrl = item.playlistUrl;
-      const audioOnly = item.audioOnly;
-      setItems((prev) => prev.filter((it) => it.uid !== uid));
-      await addUrls([plUrl], { expandPlaylist: true, audioOnly });
+      setModal({ type: "playlistPicker", url: item.playlistUrl, isChannel: false });
     },
-    [addUrls],
+    [],
   );
 
   // MediaHuman "Split by chapters" — replaces item with 1..N chapter rows!
@@ -1066,6 +1077,20 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     },
     [],
   );
+
+  const setItemClip = useCallback((uid: string, startMs: number, endMs: number) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.uid === uid
+          ? {
+              ...it,
+              clipStartMs: Math.max(0, startMs),
+              clipEndMs: endMs > startMs ? endMs : 0,
+            }
+          : it,
+      ),
+    );
+  }, []);
 
   const pauseItem = useCallback(async (uid: string) => {
     const item = itemsRef.current.find((i) => i.uid === uid);
@@ -1553,6 +1578,12 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        setModal({ type: "search" });
+        return;
+      }
+
       if (typing || modal) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
@@ -1603,6 +1634,7 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       toggleItemAudioOnly,
       setGlobalAudioOnly,
       updateItemMeta,
+      setItemClip,
       startItem,
       pauseItem,
       resumeItem,
@@ -1660,6 +1692,7 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       toggleItemAudioOnly,
       setGlobalAudioOnly,
       updateItemMeta,
+      setItemClip,
       startItem,
       pauseItem,
       resumeItem,
