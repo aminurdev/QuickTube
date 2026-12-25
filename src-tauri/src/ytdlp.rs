@@ -347,31 +347,59 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
 
     if let Some(fmts) = info["formats"].as_array() {
         for f in fmts {
-            let Some(f_url) = f["url"].as_str() else {
+            if headers.is_empty() {
+                if let Some(fh) = f["http_headers"].as_object() {
+                    for (k, v) in fh {
+                        if let Some(vs) = v.as_str() {
+                            headers.insert(k.clone(), vs.to_string());
+                        }
+                    }
+                }
+            }
+            let manifest_url = f["manifest_url"].as_str().filter(|s| !s.is_empty());
+            let Some(raw_url) = f["url"].as_str().filter(|s| !s.is_empty()).or(manifest_url) else {
                 continue;
             };
-            if f_url.is_empty() {
-                continue;
-            }
             let ext = f["ext"].as_str().unwrap_or("mp4").to_lowercase();
-            if ext == "mhtml" || ext == "vtt" || ext == "srt" {
+            if matches!(ext.as_str(), "mhtml" | "vtt" | "srt" | "ttml" | "json3") {
                 continue;
             }
             let vcodec = f["vcodec"].as_str().unwrap_or("none");
             let acodec = f["acodec"].as_str().unwrap_or("none");
-            let protocol_str = f["protocol"].as_str().unwrap_or("https");
-            let is_hls = protocol_str.contains("m3u8") || f_url.contains(".m3u8");
+            let protocol_str = f["protocol"].as_str().unwrap_or("https").to_lowercase();
+            let is_hls = protocol_str.contains("m3u8") || raw_url.contains(".m3u8");
+            let has_multi_fragments = f["fragments"]
+                .as_array()
+                .map(|a| a.len() > 1)
+                .unwrap_or(false);
+            let is_dash = !is_hls
+                && (protocol_str.contains("dash")
+                    || raw_url.contains(".mpd")
+                    || has_multi_fragments);
+            let f_url = if is_dash {
+                manifest_url.unwrap_or(raw_url)
+            } else {
+                raw_url
+            };
             if is_hls && hls_url.is_none() {
                 hls_url = Some(f_url.to_string());
             }
             let protocol = if is_hls {
                 StreamProtocol::Hls
+            } else if is_dash {
+                StreamProtocol::Dash
             } else {
                 StreamProtocol::Http
             };
-            let height = f["height"].as_i64().unwrap_or(0) as i32;
-            let fps = f["fps"].as_f64().unwrap_or(0.0) as i32;
+            let (raw_width, raw_height) = parse_dimensions(f);
+            let eff_height = effective_resolution_height(raw_width, raw_height);
+            let eff_width = raw_width;
+            let fps = f["fps"].as_f64().unwrap_or(0.0).round() as i32;
             let abr = f["abr"]
+                .as_f64()
+                .or_else(|| f["tbr"].as_f64())
+                .unwrap_or(0.0) as i32;
+            let vbr = f["vbr"]
                 .as_f64()
                 .or_else(|| f["tbr"].as_f64())
                 .unwrap_or(0.0) as i32;
@@ -381,7 +409,7 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
                 .unwrap_or(-1);
             let fid = f["format_id"].as_str().unwrap_or("fmt").to_string();
 
-            if vcodec == "none" && acodec != "none" && !is_hls {
+            if vcodec == "none" && acodec != "none" && !is_hls && !is_dash {
                 let clean_ext = if ext == "m4a" || acodec.starts_with("mp4a") {
                     "m4a"
                 } else if ext == "mp3" {
@@ -412,6 +440,10 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
                     audio_size_bytes: -1,
                     bitrate: abr,
                     height: 0,
+                    width: 0,
+                    fps: 0,
+                    vcodec: None,
+                    dynamic_range: None,
                     label: None,
                     protocol: StreamProtocol::Http,
                     extract_audio: false,
@@ -420,15 +452,48 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
                 });
             } else if vcodec != "none" {
                 let has_audio = acodec != "none";
-                let clean_ext = if ext == "webm" { "webm" } else { "mp4" };
-                let mime = if clean_ext == "webm" {
-                    "video/webm"
-                } else {
-                    "video/mp4"
+                let clean_ext = match ext.as_str() {
+                    "webm" => "webm",
+                    "mkv" => "mkv",
+                    "mov" => "mov",
+                    _ => "mp4",
                 };
-                let fps_txt = if fps > 35 { format!("{}fps ", fps) } else { String::new() };
-                let title_str = if height > 0 {
-                    format!("{}p{} ({})", height, if fps > 35 { format!("{}", fps) } else { String::new() }, clean_ext.to_uppercase())
+                let mime = match clean_ext {
+                    "webm" => "video/webm",
+                    "mkv" => "video/x-matroska",
+                    "mov" => "video/quicktime",
+                    _ => "video/mp4",
+                };
+                let codec_name = friendly_vcodec(vcodec);
+                let dyn_range = f["dynamic_range"]
+                    .as_str()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("sdr"))
+                    .map(|s| s.to_string());
+                let tier_label = resolution_tier_label(eff_width, eff_height).map(|s| s.to_string());
+
+                let mut info_parts: Vec<String> = Vec::new();
+                if raw_width > 0 && raw_height > 0 {
+                    info_parts.push(format!("{}×{}", raw_width, raw_height));
+                }
+                if fps > 35 {
+                    info_parts.push(format!("{}fps", fps));
+                }
+                if let Some(ref c) = codec_name {
+                    info_parts.push(c.clone());
+                }
+                if let Some(ref dr) = dyn_range {
+                    info_parts.push(dr.clone());
+                }
+                info_parts.push(clean_ext.to_uppercase());
+
+                let title_str = if eff_height > 0 {
+                    let fps_suffix = if fps > 35 { format!("{}", fps) } else { String::new() };
+                    let tier_suffix = match tier_label.as_deref() {
+                        Some(t) if t != "HD" => format!(" {}", t),
+                        _ => String::new(),
+                    };
+                    format!("{}p{}{} ({})", eff_height, fps_suffix, tier_suffix, clean_ext.to_uppercase())
                 } else {
                     format!("Video ({})", clean_ext.to_uppercase())
                 };
@@ -436,16 +501,20 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
                     id: format!("v-{}", fid),
                     kind: FormatKind::Video,
                     title: title_str,
-                    info: format!("{}{}", fps_txt, clean_ext.to_uppercase()),
+                    info: info_parts.join(" · "),
                     ext: clean_ext.to_string(),
                     mime_type: mime.to_string(),
                     url: f_url.to_string(),
                     audio_url: None,
                     size_bytes: size,
                     audio_size_bytes: -1,
-                    bitrate: abr,
-                    height,
-                    label: if height >= 720 { Some("HD".to_string()) } else { None },
+                    bitrate: vbr,
+                    height: eff_height,
+                    width: eff_width,
+                    fps,
+                    vcodec: codec_name,
+                    dynamic_range: dyn_range,
+                    label: tier_label,
                     protocol,
                     extract_audio: false,
                     thumbnail: None,
@@ -461,6 +530,19 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
     } else if let Some(direct) = info["url"].as_str() {
         let ext = info["ext"].as_str().unwrap_or("mp4").to_lowercase();
         let is_audio = ext == "mp3" || ext == "m4a" || ext == "ogg" || ext == "opus";
+        let (raw_w, raw_h) = parse_dimensions(info);
+        let eff_h = if is_audio {
+            0
+        } else {
+            let h = effective_resolution_height(raw_w, raw_h);
+            if h > 0 { h } else { 720 }
+        };
+        let eff_w = if is_audio { 0 } else { raw_w };
+        let tier = if is_audio {
+            None
+        } else {
+            resolution_tier_label(eff_w, eff_h).map(|s| s.to_string())
+        };
         let opt = DownloadOption {
             id: "direct".to_string(),
             kind: if is_audio { FormatKind::Audio } else { FormatKind::Video },
@@ -473,9 +555,19 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
             size_bytes: info["filesize"].as_i64().unwrap_or(-1),
             audio_size_bytes: -1,
             bitrate: 0,
-            height: info["height"].as_i64().unwrap_or(720) as i32,
-            label: Some("HD".to_string()),
-            protocol: if direct.contains(".m3u8") { StreamProtocol::Hls } else { StreamProtocol::Http },
+            height: eff_h,
+            width: eff_w,
+            fps: info["fps"].as_f64().unwrap_or(0.0).round() as i32,
+            vcodec: None,
+            dynamic_range: None,
+            label: tier,
+            protocol: if direct.contains(".m3u8") {
+                StreamProtocol::Hls
+            } else if direct.contains(".mpd") {
+                StreamProtocol::Dash
+            } else {
+                StreamProtocol::Http
+            },
             extract_audio: false,
             thumbnail: None,
             images: vec![],
@@ -508,23 +600,14 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
         all_videos.push(v);
     }
 
-    // Deduplicate videos per height: prefer mp4 + http over hls, and muxed if same height
+    // Deduplicate videos per effective height:
+    // prefer direct HTTP > HLS > DASH, higher FPS (60/120fps), SDR when equal, MP4 compatibility, and higher bitrate.
     let mut by_height: HashMap<i32, DownloadOption> = HashMap::new();
     for v in all_videos {
         let h = v.height;
         let replace = match by_height.get(&h) {
             None => true,
-            Some(cur) => {
-                let score = |o: &DownloadOption| -> i32 {
-                    let mut s = 0;
-                    if o.protocol == StreamProtocol::Http { s += 100; }
-                    if o.ext == "mp4" { s += 50; }
-                    if o.audio_url.is_none() { s += 20; }
-                    s += o.bitrate.min(10);
-                    s
-                };
-                score(&v) > score(cur)
-            }
+            Some(cur) => score_video_option(&v) > score_video_option(cur),
         };
         if replace {
             by_height.insert(h, v);
@@ -532,7 +615,13 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
     }
 
     let mut videos: Vec<DownloadOption> = by_height.into_values().collect();
-    videos.sort_by(|a, b| a.height.cmp(&b.height));
+    videos.sort_by(|a, b| {
+        a.height
+            .cmp(&b.height)
+            .then_with(|| a.width.cmp(&b.width))
+            .then_with(|| a.fps.cmp(&b.fps))
+            .then_with(|| a.bitrate.cmp(&b.bitrate))
+    });
 
     // Keep top 2 native audio formats (best M4A and best WebM/Opus), or extract audio from best video if site has no audio-only stream
     let mut final_audio: Vec<DownloadOption> = Vec::new();
@@ -559,6 +648,10 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
                 audio_size_bytes: -1,
                 bitrate: 128,
                 height: 0,
+                width: 0,
+                fps: 0,
+                vcodec: None,
+                dynamic_range: None,
                 label: None,
                 protocol: v.protocol.clone(),
                 extract_audio: true,
@@ -630,6 +723,15 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
         }
     }
 
+    let clip_start_ms = info["section_start"]
+        .as_f64()
+        .map(|s| (s.max(0.0) * 1000.0).round() as i64)
+        .unwrap_or(0);
+    let clip_end_ms = info["section_end"]
+        .as_f64()
+        .map(|s| (s.max(0.0) * 1000.0).round() as i64)
+        .filter(|&e| e > clip_start_ms)
+        .unwrap_or(0);
     let cuttable = paths::is_youtube_url(page_url) && duration_sec > 0;
 
     Ok(VideoDetails {
@@ -664,6 +766,8 @@ fn parse_ytdlp_info(page_url: &str, info: &Value) -> Result<VideoDetails, String
         headers,
         items_mode: false,
         cuttable,
+        clip_start_ms,
+        clip_end_ms,
     })
 }
 
@@ -734,3 +838,254 @@ fn with_mp3_formats(mut audio: Vec<DownloadOption>, duration_sec: i64) -> Vec<Do
     audio.extend(extra);
     audio
 }
+
+fn parse_dimensions(f: &Value) -> (i32, i32) {
+    let mut w = f["width"].as_i64().unwrap_or(0) as i32;
+    let mut h = f["height"].as_i64().unwrap_or(0) as i32;
+
+    if w <= 0 || h <= 0 {
+        if let Some(res) = f["resolution"].as_str() {
+            if let Some((ws, hs)) = res.split_once('x').or_else(|| res.split_once('X')) {
+                if let (Ok(pw), Ok(ph)) = (ws.trim().parse::<i32>(), hs.trim().parse::<i32>()) {
+                    if w <= 0 {
+                        w = pw;
+                    }
+                    if h <= 0 {
+                        h = ph;
+                    }
+                }
+            }
+        }
+    }
+
+    if h <= 0 {
+        if let Some(note) = f["format_note"].as_str() {
+            let digits: String = note
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|s| s.len() >= 3 && s.len() <= 5)
+                .unwrap_or("")
+                .to_string();
+            if let Ok(ph) = digits.parse::<i32>() {
+                if ph >= 144 && ph <= 32768 {
+                    h = ph;
+                }
+            }
+        }
+    }
+
+    (w.max(0), h.max(0))
+}
+
+fn friendly_vcodec(vcodec: &str) -> Option<String> {
+    let lc = vcodec.trim().to_lowercase();
+    if lc.is_empty() || lc == "none" {
+        return None;
+    }
+    if lc.starts_with("av01") || lc == "av1" {
+        Some("AV1".to_string())
+    } else if lc.starts_with("vp09") || lc.starts_with("vp9") {
+        Some("VP9".to_string())
+    } else if lc.starts_with("vp08") || lc.starts_with("vp8") {
+        Some("VP8".to_string())
+    } else if lc.starts_with("hev1")
+        || lc.starts_with("hvc1")
+        || lc.starts_with("hevc")
+        || lc.starts_with("h265")
+        || lc.starts_with("x265")
+    {
+        Some("HEVC".to_string())
+    } else if lc.starts_with("avc1") || lc.starts_with("h264") || lc.starts_with("x264") {
+        Some("H.264".to_string())
+    } else {
+        Some(lc.split('.').next().unwrap_or(&lc).to_uppercase())
+    }
+}
+
+fn score_video_option(o: &DownloadOption) -> i64 {
+    let mut s: i64 = 0;
+    match o.protocol {
+        StreamProtocol::Http => s += 1_000_000,
+        StreamProtocol::Hls => s += 200_000,
+        StreamProtocol::Dash => s += 100_000,
+    }
+    if o.fps >= 50 {
+        s += 50_000;
+    } else if o.fps >= 30 {
+        s += 10_000;
+    }
+    if o.dynamic_range.is_none() {
+        s += 15_000;
+    }
+    if o.ext == "mp4" {
+        s += 8_000;
+    }
+    if o.audio_url.is_none() {
+        s += 2_000;
+    }
+    s += ((o.bitrate.max(0) as i64) / 10).min(10_000);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_8k_and_higher_resolutions_and_prefers_high_fps_high_bitrate() {
+        let info = json!({
+            "title": "8K Nature Test",
+            "duration": 120,
+            "formats": [
+                {
+                    "format_id": "140",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "abr": 128,
+                    "url": "https://cdn.example/a140.m4a"
+                },
+                {
+                    "format_id": "251",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus",
+                    "abr": 160,
+                    "url": "https://cdn.example/a251.webm"
+                },
+                {
+                    "format_id": "313",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "width": 3840,
+                    "height": 2160,
+                    "fps": 30,
+                    "tbr": 18000,
+                    "url": "https://cdn.example/v313.webm"
+                },
+                {
+                    "format_id": "402",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.16M.08",
+                    "acodec": "none",
+                    "width": 7680,
+                    "height": 4320,
+                    "fps": 30,
+                    "tbr": 25000,
+                    "url": "https://cdn.example/v402.mp4"
+                },
+                {
+                    "format_id": "571",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.16M.08",
+                    "acodec": "none",
+                    "width": 7680,
+                    "height": 4320,
+                    "fps": 60,
+                    "tbr": 52000,
+                    "url": "https://cdn.example/v571.mp4"
+                },
+                {
+                    "format_id": "999",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.19M.08",
+                    "acodec": "none",
+                    "width": 15360,
+                    "height": 8640,
+                    "fps": 60,
+                    "tbr": 95000,
+                    "url": "https://cdn.example/v999.mp4"
+                }
+            ]
+        });
+
+        let details = parse_ytdlp_info("https://www.youtube.com/watch?v=test8k12345", &info).unwrap();
+        let videos: Vec<&DownloadOption> = details
+            .options
+            .iter()
+            .filter(|o| o.kind == FormatKind::Video)
+            .collect();
+
+        assert_eq!(videos.len(), 3);
+        assert_eq!(videos[0].height, 2160);
+        assert_eq!(videos[0].label.as_deref(), Some("4K"));
+        assert_eq!(videos[1].height, 4320);
+        assert_eq!(videos[1].id, "v-571");
+        assert_eq!(videos[1].fps, 60);
+        assert_eq!(videos[1].label.as_deref(), Some("8K"));
+        assert_eq!(videos[1].vcodec.as_deref(), Some("AV1"));
+        assert_eq!(videos[2].height, 8640);
+        assert_eq!(videos[2].label.as_deref(), Some("16K"));
+    }
+
+    #[test]
+    fn handles_ultrawide_8k_and_portrait_8k_dimensions() {
+        let info = json!({
+            "title": "Cinema & Portrait 8K",
+            "duration": 60,
+            "formats": [
+                {
+                    "format_id": "uw8k",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.16M.08",
+                    "acodec": "mp4a.40.2",
+                    "width": 7680,
+                    "height": 3216,
+                    "fps": 24,
+                    "url": "https://cdn.example/uw8k.mp4"
+                },
+                {
+                    "format_id": "p8k",
+                    "ext": "mp4",
+                    "vcodec": "av01.0.16M.08",
+                    "acodec": "mp4a.40.2",
+                    "width": 4320,
+                    "height": 7680,
+                    "fps": 60,
+                    "url": "https://cdn.example/p8k.mp4"
+                }
+            ]
+        });
+
+        let details = parse_ytdlp_info("https://example.com/v", &info).unwrap();
+        let videos: Vec<&DownloadOption> = details
+            .options
+            .iter()
+            .filter(|o| o.kind == FormatKind::Video)
+            .collect();
+        assert_eq!(videos.len(), 2);
+        assert_eq!(videos[0].height, 3216);
+        assert_eq!(videos[0].width, 7680);
+        assert_eq!(videos[0].label.as_deref(), Some("8K"));
+        assert_eq!(videos[1].height, 4320);
+        assert_eq!(videos[1].label.as_deref(), Some("8K"));
+    }
+
+    #[test]
+    fn extracts_youtube_clip_section_timestamps() {
+        let info = json!({
+            "title": "Cool Moment Clip",
+            "duration": 600,
+            "section_start": 125.5,
+            "section_end": 155.5,
+            "formats": [
+                {
+                    "format_id": "22",
+                    "ext": "mp4",
+                    "vcodec": "avc1",
+                    "acodec": "mp4a",
+                    "width": 1280,
+                    "height": 720,
+                    "url": "https://cdn.example/v22.mp4"
+                }
+            ]
+        });
+
+        let details = parse_ytdlp_info("https://www.youtube.com/clip/UgkxTestClip123", &info).unwrap();
+        assert_eq!(details.clip_start_ms, 125_500);
+        assert_eq!(details.clip_end_ms, 155_500);
+    }
+}
+
+

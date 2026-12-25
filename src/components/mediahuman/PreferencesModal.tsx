@@ -89,11 +89,11 @@ export const PreferencesModal: React.FC<{ initialTab?: string }> = ({ initialTab
   };
 
   const previewVideoName = (settings.videoFilenameTemplate || "{Title}")
-    .replace(/\{Title\}/gi, "Cinematic 4K Nature Documentary")
+    .replace(/\{Title\}/gi, "Cinematic 8K Nature Documentary")
     .replace(/\{Uploader\}/gi, "EarthVisuals")
-    .replace(/\{Quality\}/gi, "2160p")
+    .replace(/\{Quality\}/gi, "4320p")
     .replace(/\{Number\}/gi, "01")
-    .replace(/\{PlaylistTitle\}/gi, "Nature 4K")
+    .replace(/\{PlaylistTitle\}/gi, "Nature 8K")
     .replace(/\{DownloadDate\}/gi, new Date().toISOString().slice(0, 10));
 
   const previewAudioName = (settings.audioFilenameTemplate || "{Artist} - {Title}")

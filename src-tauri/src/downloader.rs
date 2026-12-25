@@ -665,6 +665,8 @@ impl DownloadEngine {
             self.download_clip(&task).await?
         } else if task.protocol == StreamProtocol::Hls {
             self.download_hls(&task).await?
+        } else if task.protocol == StreamProtocol::Dash {
+            self.download_dash(&task).await?
         } else {
             self.download_http(&task).await?
         };
@@ -1013,7 +1015,39 @@ impl DownloadEngine {
     // ---------------- FFmpeg Operations ----------------
 
     async fn download_hls(&self, task: &DownloadTask) -> Result<PathBuf, String> {
-        let out = part_path(task.id, "hls.mp4");
+        let out_mp4 = part_path(task.id, "hls.mp4");
+        let mut base = ffmpeg_input_args(&task.url, &task.headers);
+        if let Some(aurl) = &task.audio_url {
+            base.extend(ffmpeg_input_args(aurl, &task.headers));
+            base.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "1:a:0?".into()]);
+        }
+        let mut mp4_args = base.clone();
+        mp4_args.extend([
+            "-c".into(),
+            "copy".into(),
+            "-bsf:a".into(),
+            "aac_adtstoasc".into(),
+            out_mp4.to_string_lossy().to_string(),
+        ]);
+        if run_ffmpeg(&mp4_args).await.is_ok() {
+            return Ok(out_mp4);
+        }
+        // Fallback for HLS streams with non-ADTS audio (e.g. Opus/M4A) or VP9/AV1 video
+        let out_mkv = part_path(task.id, "hls.mkv");
+        let _ = std::fs::remove_file(&out_mp4);
+        let mut mkv_args = base;
+        mkv_args.extend([
+            "-c".into(),
+            "copy".into(),
+            out_mkv.to_string_lossy().to_string(),
+        ]);
+        run_ffmpeg(&mkv_args).await?;
+        Ok(out_mkv)
+    }
+
+    async fn download_dash(&self, task: &DownloadTask) -> Result<PathBuf, String> {
+        let out_mkv = part_path(task.id, "dash.mkv");
+        let _ = std::fs::remove_file(&out_mkv);
         let mut args = ffmpeg_input_args(&task.url, &task.headers);
         if let Some(aurl) = &task.audio_url {
             args.extend(ffmpeg_input_args(aurl, &task.headers));
@@ -1022,39 +1056,192 @@ impl DownloadEngine {
         args.extend([
             "-c".into(),
             "copy".into(),
-            "-bsf:a".into(),
-            "aac_adtstoasc".into(),
-            out.to_string_lossy().to_string(),
+            out_mkv.to_string_lossy().to_string(),
         ]);
-        run_ffmpeg(&args).await?;
-        Ok(out)
+        if run_ffmpeg(&args).await.is_ok() {
+            return Ok(out_mkv);
+        }
+
+        // Fallback to yt-dlp for segmented DASH streams that FFmpeg cannot ingest directly
+        if let (Some(page_url), Some(ytdlp_bin)) = (&task.page_url, paths::resolve_ytdlp()) {
+            let target_h = task
+                .quality
+                .as_deref()
+                .and_then(parse_target_height)
+                .unwrap_or(i32::MAX);
+            let fmt_sel = if target_h >= i32::MAX {
+                "bestvideo+bestaudio/best".to_string()
+            } else {
+                format!(
+                    "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+                    target_h, target_h
+                )
+            };
+            let mut cmd = Command::new(ytdlp_bin);
+            cmd.args([
+                "--no-playlist",
+                "--no-warnings",
+                "--no-check-certificates",
+                "-f",
+                &fmt_sel,
+                "--merge-output-format",
+                "mkv",
+                "-o",
+                &out_mkv.to_string_lossy(),
+                page_url,
+            ]);
+            if let Some(ffmpeg_bin) = paths::resolve_ffmpeg() {
+                if let Some(dir) = ffmpeg_bin.parent() {
+                    cmd.arg("--ffmpeg-location").arg(dir);
+                }
+            }
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let out = cmd
+                .output()
+                .await
+                .map_err(|e| format!("Failed to start yt-dlp for DASH stream: {}", e))?;
+            if out.status.success() && out_mkv.is_file() {
+                return Ok(out_mkv);
+            }
+            let err = String::from_utf8_lossy(&out.stderr);
+            let snippet = err.lines().rev().take(2).collect::<Vec<_>>().join(" ");
+            return Err(format!("DASH download failed: {}", snippet.trim()));
+        }
+
+        Err("Couldn't download DASH stream".to_string())
     }
 
-    async fn download_clip(&self, task: &DownloadTask) -> Result<PathBuf, String> {
-        let ext = Path::new(&task.file_path)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("mp4");
-        let out = part_path(task.id, &format!("clip.{}", if task.extract_audio { "mka" } else { ext }));
-        let from = format!("{:.3}", task.clip_start_ms as f64 / 1000.0);
-        let to = format!("{:.3}", task.clip_end_ms as f64 / 1000.0);
+    async fn download_clip(self: &Arc<Self>, task: &DownloadTask) -> Result<PathBuf, String> {
+        let is_audio_only = task.extract_audio || task.content_type == ContentType::Audio;
+        let out = part_path(task.id, if is_audio_only { "clip.mka" } else { "clip.mkv" });
+        let _ = std::fs::remove_file(&out);
 
-        let mut args = vec!["-ss".into(), from.clone(), "-to".into(), to.clone()];
-        args.extend(ffmpeg_input_args(&task.url, &task.headers));
-        if let Some(aurl) = &task.audio_url {
-            args.extend(["-ss".into(), from, "-to".into(), to]);
-            args.extend(ffmpeg_input_args(aurl, &task.headers));
-            args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "1:a:0?".into()]);
+        let mut last_err: Option<String> = None;
+
+        // Tier 1: Fast direct FFmpeg HTTP range seek into universal MKV/MKA container
+        if task.protocol == StreamProtocol::Http && !task.url.is_empty() {
+            let args = build_clip_ffmpeg_args(
+                &task.url,
+                if is_audio_only { None } else { task.audio_url.as_deref() },
+                &task.headers,
+                task.clip_start_ms,
+                task.clip_end_ms,
+                is_audio_only,
+                &out,
+            );
+            match run_ffmpeg(&args).await {
+                Ok(()) if file_non_empty(&out) => return Ok(out),
+                Ok(()) => last_err = Some("FFmpeg produced an empty clip".to_string()),
+                Err(e) => last_err = Some(e),
+            }
+            let _ = std::fs::remove_file(&out);
         }
-        args.extend([
-            "-c".into(),
-            "copy".into(),
-            "-avoid_negative_ts".into(),
-            "make_zero".into(),
-            out.to_string_lossy().to_string(),
-        ]);
-        run_ffmpeg(&args).await?;
-        Ok(out)
+
+        // Tier 2: Re-extract fresh stream URLs (handles expired YouTube 403/410 links) and retry FFmpeg seek
+        if let Some(page_url) = task.page_url.as_deref().filter(|s| !s.is_empty()) {
+            if let Ok(fresh) = self.ytdlp.extract(page_url, true).await {
+                let quality_str = task.quality.as_deref().unwrap_or("BEST");
+                if let Some(opt) = pick_matching_option(&fresh.options, task, quality_str) {
+                    self.db
+                        .update_download_urls(task.id, &opt.url, opt.audio_url.as_deref());
+                    if opt.protocol == StreamProtocol::Http {
+                        let fresh_headers = if fresh.headers.is_empty() {
+                            &task.headers
+                        } else {
+                            &fresh.headers
+                        };
+                        let args = build_clip_ffmpeg_args(
+                            &opt.url,
+                            if is_audio_only { None } else { opt.audio_url.as_deref() },
+                            fresh_headers,
+                            task.clip_start_ms,
+                            task.clip_end_ms,
+                            is_audio_only,
+                            &out,
+                        );
+                        match run_ffmpeg(&args).await {
+                            Ok(()) if file_non_empty(&out) => return Ok(out),
+                            Ok(()) => last_err = Some("FFmpeg produced an empty clip".to_string()),
+                            Err(e) => last_err = Some(e),
+                        }
+                        let _ = std::fs::remove_file(&out);
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Native yt-dlp --download-sections (handles YouTube SABR, 403, DASH/HLS, and /clip/ URLs)
+        if let (Some(page_url), Some(ytdlp_bin)) = (
+            task.page_url.as_deref().filter(|s| !s.is_empty()),
+            paths::resolve_ytdlp(),
+        ) {
+            let prefix = format!("task-{}.ytclip.", task.id);
+            cleanup_parts_with_prefix(&prefix);
+            let tpl = paths::parts_dir()
+                .join(format!("task-{}.ytclip.%(ext)s", task.id))
+                .to_string_lossy()
+                .to_string();
+            let ffmpeg_dir = paths::resolve_ffmpeg()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+            let args = build_ytdlp_clip_args(page_url, task, is_audio_only, &tpl, ffmpeg_dir.as_deref());
+            let mut cmd = Command::new(ytdlp_bin);
+            cmd.args(&args);
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            match cmd.output().await {
+                Ok(res) if res.status.success() => {
+                    if let Some(found) = find_part_with_prefix(&prefix) {
+                        if file_non_empty(&found) {
+                            return Ok(found);
+                        }
+                    }
+                    last_err = Some("yt-dlp clip finished without producing a media file".to_string());
+                }
+                Ok(res) => {
+                    let err = String::from_utf8_lossy(&res.stderr);
+                    let snippet = err
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("yt-dlp section download failed");
+                    last_err = Some(format!("Clip download failed: {}", snippet.trim()));
+                }
+                Err(e) => last_err = Some(format!("Failed to start yt-dlp for clip: {}", e)),
+            }
+        }
+
+        // Tier 4: Final fallback — download stream(s) with ranged HTTP downloader and trim locally with FFmpeg
+        if task.protocol == StreamProtocol::Http {
+            let v_part = self.download_http(task).await?;
+            let a_part = part_path(task.id, "audio.part");
+            let local_audio = if !is_audio_only && task.audio_url.is_some() && a_part.is_file() {
+                Some(a_part.to_string_lossy().to_string())
+            } else {
+                None
+            };
+            let v_str = v_part.to_string_lossy().to_string();
+            let empty_headers = HashMap::new();
+            let args = build_clip_ffmpeg_args(
+                &v_str,
+                local_audio.as_deref(),
+                &empty_headers,
+                task.clip_start_ms,
+                task.clip_end_ms,
+                is_audio_only,
+                &out,
+            );
+            run_ffmpeg(&args).await?;
+            if file_non_empty(&out) {
+                return Ok(out);
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| "Couldn't download clip".to_string()))
     }
 
     async fn finish_file(
@@ -1135,6 +1322,8 @@ impl DownloadEngine {
             return Ok(out);
         }
 
+        let is_mp4_like = matches!(ext.as_str(), "mp4" | "mov");
+
         if has_sep_audio {
             let mut copy_args = vec![
                 "-i".into(),
@@ -1148,11 +1337,15 @@ impl DownloadEngine {
             ];
             copy_args.extend(meta.clone());
             let mut fast = copy_args.clone();
-            fast.extend(["-c".into(), "copy".into(), out.to_string_lossy().to_string()]);
+            fast.extend(["-c".into(), "copy".into()]);
+            if is_mp4_like {
+                fast.extend(["-strict".into(), "-2".into(), "-movflags".into(), "+faststart".into()]);
+            }
+            fast.push(out.to_string_lossy().to_string());
             if run_ffmpeg(&fast).await.is_ok() {
                 return Ok(out);
             }
-            // Fallback: re-encode audio to match container
+            // Fallback: keep video lossless (critical for 4K/8K/16K AV1/VP9) and re-encode audio to match container
             let mut fallback = copy_args;
             fallback.extend([
                 "-c:v".into(),
@@ -1161,26 +1354,100 @@ impl DownloadEngine {
                 if ext == "webm" { "libopus".into() } else { "aac".into() },
                 "-b:a".into(),
                 "192k".into(),
-                out.to_string_lossy().to_string(),
             ]);
+            if is_mp4_like {
+                fallback.extend(["-strict".into(), "-2".into(), "-movflags".into(), "+faststart".into()]);
+            }
+            fallback.push(out.to_string_lossy().to_string());
             run_ffmpeg(&fallback).await?;
             return Ok(out);
         }
 
-        // Single file: quick metadata remux if ffmpeg is available, else keep as-is
+        // Single file (or already-merged clip/HLS/DASH): remux cleanly into target container with metadata
         if paths::resolve_ffmpeg().is_some() && matches!(ext.as_str(), "mp4" | "m4a" | "mkv" | "webm" | "mov") {
-            let mut args = vec![
+            let work_ext = work
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+
+            if ext == "m4a" {
+                let mut copy_m4a = vec![
+                    "-i".into(),
+                    work.to_string_lossy().to_string(),
+                    "-vn".into(),
+                    "-map".into(),
+                    "0:a:0?".into(),
+                    "-c:a".into(),
+                    "copy".into(),
+                    "-movflags".into(),
+                    "+faststart".into(),
+                ];
+                copy_m4a.extend(meta.clone());
+                copy_m4a.push(out.to_string_lossy().to_string());
+                if run_ffmpeg(&copy_m4a).await.is_ok() {
+                    return Ok(out);
+                }
+                let mut conv_m4a = vec![
+                    "-i".into(),
+                    work.to_string_lossy().to_string(),
+                    "-vn".into(),
+                    "-map".into(),
+                    "0:a:0?".into(),
+                    "-c:a".into(),
+                    "aac".into(),
+                    "-b:a".into(),
+                    "192k".into(),
+                    "-movflags".into(),
+                    "+faststart".into(),
+                ];
+                conv_m4a.extend(meta);
+                conv_m4a.push(out.to_string_lossy().to_string());
+                run_ffmpeg(&conv_m4a).await?;
+                return Ok(out);
+            }
+
+            let mut base = vec![
                 "-i".into(),
                 work.to_string_lossy().to_string(),
                 "-map".into(),
-                "0".into(),
-                "-c".into(),
-                "copy".into(),
+                "0:v:0?".into(),
+                "-map".into(),
+                "0:a:0?".into(),
             ];
-            args.extend(meta);
-            args.push(out.to_string_lossy().to_string());
-            if run_ffmpeg(&args).await.is_ok() {
+            base.extend(meta.clone());
+
+            let mut fast = base.clone();
+            fast.extend(["-c".into(), "copy".into()]);
+            if is_mp4_like {
+                fast.extend(["-strict".into(), "-2".into(), "-movflags".into(), "+faststart".into()]);
+            }
+            fast.push(out.to_string_lossy().to_string());
+            if run_ffmpeg(&fast).await.is_ok() {
                 return Ok(out);
+            }
+
+            // Fallback for container-incompatible audio (e.g. Opus inside clip.mkv -> .mp4/.mov)
+            let mut fallback = base;
+            fallback.extend([
+                "-c:v".into(),
+                "copy".into(),
+                "-c:a".into(),
+                if ext == "webm" { "libopus".into() } else { "aac".into() },
+                "-b:a".into(),
+                "192k".into(),
+            ]);
+            if is_mp4_like {
+                fallback.extend(["-strict".into(), "-2".into(), "-movflags".into(), "+faststart".into()]);
+            }
+            fallback.push(out.to_string_lossy().to_string());
+            if run_ffmpeg(&fallback).await.is_ok() {
+                return Ok(out);
+            }
+
+            // Only return raw `work` untouched if it is already in the target container
+            if work_ext != ext && !work_ext.is_empty() && work_ext != "part" {
+                return Err(format!("Couldn't remux {} clip into .{}", work_ext.to_uppercase(), ext));
             }
         }
 
@@ -1433,26 +1700,189 @@ fn publish_file(src: &Path, dst: &Path) -> Result<PathBuf, String> {
     Ok(dst.to_path_buf())
 }
 
+fn file_non_empty(path: &Path) -> bool {
+    std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+}
+
+fn cleanup_parts_with_prefix(prefix: &str) {
+    if let Ok(entries) = std::fs::read_dir(paths::parts_dir()) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if name.starts_with(prefix) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+fn find_part_with_prefix(prefix: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(paths::parts_dir()).ok()?;
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let name = match entry.file_name().into_string() {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        if !name.starts_with(prefix) || name.ends_with(".part") || name.ends_with(".ytdl") {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.is_file() && meta.len() > 0 {
+                let len = meta.len();
+                if best.as_ref().map(|(l, _)| len > *l).unwrap_or(true) {
+                    best = Some((len, path));
+                }
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 fn ffmpeg_input_args(url: &str, headers: &HashMap<String, String>) -> Vec<String> {
     let mut args = Vec::new();
-    let ua = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
-        .map(|(_, v)| v.as_str())
-        .unwrap_or(USER_AGENT);
-    args.push("-user_agent".into());
-    args.push(ua.into());
-    let extra: String = headers
-        .iter()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent") && !k.starts_with("x-qt-tag-"))
-        .map(|(k, v)| format!("{}: {}\r\n", k, v))
-        .collect();
-    if !extra.is_empty() {
-        args.push("-headers".into());
-        args.push(extra);
+    let is_http = url.starts_with("http://") || url.starts_with("https://");
+    if is_http {
+        args.extend([
+            "-reconnect".into(),
+            "1".into(),
+            "-reconnect_streamed".into(),
+            "1".into(),
+            "-reconnect_delay_max".into(),
+            "5".into(),
+        ]);
+        let ua = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+            .map(|(_, v)| v.as_str())
+            .unwrap_or(USER_AGENT);
+        args.push("-user_agent".into());
+        args.push(ua.into());
+        let extra: String = headers
+            .iter()
+            .filter(|(k, _)| {
+                !k.eq_ignore_ascii_case("user-agent")
+                    && !k.eq_ignore_ascii_case("accept-encoding")
+                    && !k.eq_ignore_ascii_case("host")
+                    && !k.eq_ignore_ascii_case("connection")
+                    && !k.eq_ignore_ascii_case("content-length")
+                    && !k.eq_ignore_ascii_case("range")
+                    && !k.starts_with("x-qt-")
+            })
+            .map(|(k, v)| format!("{}: {}\r\n", k, v))
+            .collect();
+        if !extra.is_empty() {
+            args.push("-headers".into());
+            args.push(extra);
+        }
     }
     args.push("-i".into());
     args.push(url.into());
+    args
+}
+
+fn build_clip_ffmpeg_args(
+    video_url: &str,
+    audio_url: Option<&str>,
+    headers: &HashMap<String, String>,
+    clip_start_ms: i64,
+    clip_end_ms: i64,
+    is_audio_only: bool,
+    out: &Path,
+) -> Vec<String> {
+    let start_ms = clip_start_ms.max(0);
+    let dur_ms = (clip_end_ms - start_ms).max(100);
+    let from = format!("{:.3}", start_ms as f64 / 1000.0);
+    let dur = format!("{:.3}", dur_ms as f64 / 1000.0);
+
+    let mut args = Vec::new();
+    if start_ms > 0 {
+        args.extend(["-ss".into(), from.clone()]);
+    }
+    args.extend(["-t".into(), dur.clone()]);
+    args.extend(ffmpeg_input_args(video_url, headers));
+
+    if let Some(aurl) = audio_url.filter(|_| !is_audio_only) {
+        if start_ms > 0 {
+            args.extend(["-ss".into(), from]);
+        }
+        args.extend(["-t".into(), dur.clone()]);
+        args.extend(ffmpeg_input_args(aurl, headers));
+        args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "1:a:0?".into()]);
+    } else if is_audio_only {
+        args.extend(["-vn".into(), "-map".into(), "0:a:0?".into()]);
+    } else {
+        args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "0:a:0?".into()]);
+    }
+
+    args.extend([
+        "-t".into(),
+        dur,
+        "-c".into(),
+        "copy".into(),
+        "-avoid_negative_ts".into(),
+        "make_zero".into(),
+        out.to_string_lossy().to_string(),
+    ]);
+    args
+}
+
+fn build_ytdlp_clip_args(
+    page_url: &str,
+    task: &DownloadTask,
+    is_audio_only: bool,
+    out_template: &str,
+    ffmpeg_dir: Option<&Path>,
+) -> Vec<String> {
+    let start_sec = (task.clip_start_ms.max(0) as f64) / 1000.0;
+    let end_sec = (task.clip_end_ms.max(task.clip_start_ms + 100) as f64) / 1000.0;
+    let section = format!("*{:.3}-{:.3}", start_sec, end_sec);
+
+    let mut args = vec![
+        "--no-playlist".to_string(),
+        "--no-warnings".to_string(),
+        "--no-check-certificates".to_string(),
+        "--socket-timeout".to_string(),
+        "20".to_string(),
+        "--download-sections".to_string(),
+        section,
+    ];
+
+    if is_audio_only {
+        args.extend(["-f".to_string(), "bestaudio/best".to_string()]);
+    } else {
+        let target_h = task
+            .quality
+            .as_deref()
+            .and_then(parse_target_height)
+            .unwrap_or(i32::MAX);
+        let fmt_sel = if target_h >= i32::MAX {
+            "bestvideo+bestaudio/best".to_string()
+        } else {
+            format!(
+                "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+                target_h, target_h
+            )
+        };
+        args.extend([
+            "-f".to_string(),
+            fmt_sel,
+            "--merge-output-format".to_string(),
+            "mkv".to_string(),
+        ]);
+    }
+
+    if let Some(dir) = ffmpeg_dir {
+        args.push("--ffmpeg-location".to_string());
+        args.push(dir.to_string_lossy().to_string());
+    }
+
+    args.extend([
+        "-o".to_string(),
+        out_template.to_string(),
+        page_url.to_string(),
+    ]);
     args
 }
 
@@ -1479,6 +1909,64 @@ async fn run_ffmpeg(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_target_height(quality: &str) -> Option<i32> {
+    let trimmed = quality.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let upper = trimmed.to_uppercase();
+    if upper == "BEST" || upper == "ORIGINAL" || upper == "MAX" || upper == "SOURCE" {
+        return Some(i32::MAX);
+    }
+    // Check explicit numeric height first (e.g. "4320", "4320p", "4320p MP4", "4320p 8K", "P4320", "8640p60")
+    for token in upper.split(|c: char| c.is_whitespace() || c == '/' || c == '-' || c == '_') {
+        let t = token.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix('P') {
+            if let Ok(n) = rest.parse::<i32>() {
+                if n >= 144 {
+                    return Some(n);
+                }
+            }
+        }
+        if let Some(idx) = t.find('P') {
+            let prefix = &t[..idx];
+            if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(n) = prefix.parse::<i32>() {
+                    if n >= 144 {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+        if t.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = t.parse::<i32>() {
+                if n >= 144 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    // Named tier aliases (e.g. "16K", "12K", "8K", "6K", "5K", "4K", "2K")
+    for token in upper.split(|c: char| !c.is_ascii_alphanumeric()) {
+        match token {
+            "16K" => return Some(8640),
+            "12K" => return Some(6480),
+            "8K" => return Some(4320),
+            "6K" => return Some(3240),
+            "5K" => return Some(2880),
+            "4K" | "UHD" => return Some(2160),
+            "2K" | "QHD" => return Some(1440),
+            "FHD" => return Some(1080),
+            "HD" => return Some(720),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn pick_batch_option(options: &[DownloadOption], quality: &str) -> Option<DownloadOption> {
     if quality == "AUDIO" || quality == "MP3" {
         if quality == "MP3" {
@@ -1493,12 +1981,7 @@ fn pick_batch_option(options: &[DownloadOption], quality: &str) -> Option<Downlo
             .cloned()
             .or_else(|| options.iter().find(|o| o.kind == FormatKind::Audio).cloned());
     }
-    let target = match quality {
-        "P360" => 360,
-        "P1080" => 1080,
-        "BEST" => i32::MAX,
-        _ => 720,
-    };
+    let target = parse_target_height(quality).unwrap_or(720);
     let videos: Vec<&DownloadOption> = options
         .iter()
         .filter(|o| o.kind == FormatKind::Video && !o.extract_audio)
@@ -1506,7 +1989,7 @@ fn pick_batch_option(options: &[DownloadOption], quality: &str) -> Option<Downlo
     videos
         .iter()
         .filter(|o| o.height > 0 && o.height <= target)
-        .max_by_key(|o| o.height)
+        .max_by_key(|o| (o.height, o.width, o.fps, o.bitrate))
         .or_else(|| videos.iter().filter(|o| o.height > target).min_by_key(|o| o.height))
         .or_else(|| videos.last())
         .copied()
@@ -1521,18 +2004,29 @@ fn pick_matching_option(
     if task.extract_audio || task.content_type == ContentType::Audio {
         return pick_batch_option(options, "AUDIO");
     }
-    let height = quality
-        .trim_end_matches('p')
-        .parse::<i32>()
-        .ok();
-    if let Some(h) = height {
+    let target_ext = Path::new(&task.file_path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if let Some(h) = parse_target_height(quality) {
+        if h >= i32::MAX {
+            return pick_batch_option(options, "BEST");
+        }
         options
             .iter()
             .filter(|o| o.kind == FormatKind::Video && !o.extract_audio)
-            .min_by_key(|o| (o.height - h).abs())
+            .min_by_key(|o| {
+                (
+                    (o.height - h).abs(),
+                    if !target_ext.is_empty() && o.ext == target_ext { 0 } else { 1 },
+                    -o.fps,
+                    -o.bitrate,
+                )
+            })
             .cloned()
     } else {
-        pick_batch_option(options, "P720")
+        pick_batch_option(options, "BEST")
     }
 }
 
@@ -1613,3 +2107,179 @@ fn vtt_to_srt(vtt: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video_opt(id: &str, height: i32, width: i32, ext: &str, fps: i32) -> DownloadOption {
+        DownloadOption {
+            id: id.to_string(),
+            kind: FormatKind::Video,
+            title: format!("{}p", height),
+            info: ext.to_uppercase(),
+            ext: ext.to_string(),
+            mime_type: if ext == "webm" { "video/webm" } else { "video/mp4" }.to_string(),
+            url: format!("https://cdn.example/{}.{}", id, ext),
+            audio_url: Some("https://cdn.example/audio.m4a".to_string()),
+            size_bytes: 100_000_000,
+            audio_size_bytes: 5_000_000,
+            bitrate: 40_000,
+            height,
+            width,
+            fps,
+            vcodec: Some("AV1".to_string()),
+            dynamic_range: None,
+            label: resolution_tier_label(width, height).map(|s| s.to_string()),
+            protocol: StreamProtocol::Http,
+            extract_audio: false,
+            thumbnail: None,
+            images: vec![],
+        }
+    }
+
+    #[test]
+    fn parses_arbitrary_high_resolution_strings() {
+        assert_eq!(parse_target_height("BEST"), Some(i32::MAX));
+        assert_eq!(parse_target_height("P4320"), Some(4320));
+        assert_eq!(parse_target_height("4320p MP4"), Some(4320));
+        assert_eq!(parse_target_height("4320p 8K"), Some(4320));
+        assert_eq!(parse_target_height("8640p60"), Some(8640));
+        assert_eq!(parse_target_height("8K"), Some(4320));
+        assert_eq!(parse_target_height("16K"), Some(8640));
+        assert_eq!(parse_target_height("5K"), Some(2880));
+        assert_eq!(parse_target_height("2160p WEBM"), Some(2160));
+    }
+
+    #[test]
+    fn batch_and_refresh_selection_preserve_8k_and_16k() {
+        let opts = vec![
+            video_opt("v720", 720, 1280, "mp4", 30),
+            video_opt("v2160", 2160, 3840, "mp4", 60),
+            video_opt("v4320", 4320, 7680, "mp4", 60),
+            video_opt("v8640", 8640, 15360, "mp4", 60),
+        ];
+
+        assert_eq!(pick_batch_option(&opts, "BEST").unwrap().height, 8640);
+        assert_eq!(pick_batch_option(&opts, "P4320").unwrap().height, 4320);
+        assert_eq!(pick_batch_option(&opts, "P2160").unwrap().height, 2160);
+
+        let task = DownloadTask {
+            id: 1,
+            title: "Test 8K".to_string(),
+            page_url: Some("https://www.youtube.com/watch?v=test8k12345".to_string()),
+            source_host: Some("youtube.com".to_string()),
+            thumbnail: None,
+            url: "https://cdn.example/v4320.mp4".to_string(),
+            audio_url: Some("https://cdn.example/audio.m4a".to_string()),
+            file_path: "/tmp/Test 8K.mp4".to_string(),
+            mime_type: "video/mp4".to_string(),
+            content_type: ContentType::Video,
+            quality: Some("4320p MP4".to_string()),
+            total_bytes: 0,
+            downloaded_bytes: 0,
+            audio_total_bytes: 0,
+            audio_downloaded_bytes: 0,
+            status: DownloadStatus::Running,
+            error: None,
+            duration_sec: 120,
+            created_at: 0,
+            completed_at: 0,
+            in_vault: false,
+            deleted_at: 0,
+            last_played_position_ms: 0,
+            speed_bps: 0,
+            protocol: StreamProtocol::Http,
+            extract_audio: false,
+            clip_start_ms: 0,
+            clip_end_ms: 0,
+            start_after: 0,
+            headers: HashMap::new(),
+        };
+
+        // Regression test: previously "4320p MP4" failed parsing and downgraded to 720p!
+        let refreshed = pick_matching_option(&opts, &task, "4320p MP4").unwrap();
+        assert_eq!(refreshed.height, 4320);
+    }
+
+    #[test]
+    fn clip_ffmpeg_args_strip_bad_headers_and_use_duration_not_input_to() {
+        let mut hdrs = HashMap::new();
+        hdrs.insert("User-Agent".to_string(), "CustomUA/1.0".to_string());
+        hdrs.insert("Accept-Encoding".to_string(), "gzip, deflate".to_string());
+        hdrs.insert("Referer".to_string(), "https://www.youtube.com/".to_string());
+        hdrs.insert("x-qt-tag-artist".to_string(), "Artist".to_string());
+
+        let out = PathBuf::from("/tmp/task-1.clip.mkv");
+        let args = build_clip_ffmpeg_args(
+            "https://rr1.googlevideo.com/videoplayback?v=1",
+            Some("https://rr1.googlevideo.com/videoplayback?a=1"),
+            &hdrs,
+            12_500,
+            42_500,
+            false,
+            &out,
+        );
+
+        assert!(!args.iter().any(|a| a == "-to"));
+        assert!(args.iter().any(|a| a == "-reconnect"));
+        assert!(args.iter().any(|a| a == "12.500"));
+        assert!(args.iter().any(|a| a == "30.000"));
+        let joined = args.join(" ");
+        assert!(!joined.to_lowercase().contains("accept-encoding"));
+        assert!(!joined.contains("x-qt-tag-artist"));
+        assert!(joined.contains("Referer: https://www.youtube.com/"));
+        assert!(joined.contains("-map 0:v:0? -map 1:a:0?"));
+    }
+
+    #[test]
+    fn ytdlp_clip_args_include_download_sections_and_resolution_cap() {
+        let task = DownloadTask {
+            id: 7,
+            title: "Clip".to_string(),
+            page_url: Some("https://www.youtube.com/watch?v=abc123def45".to_string()),
+            source_host: Some("youtube.com".to_string()),
+            thumbnail: None,
+            url: String::new(),
+            audio_url: None,
+            file_path: "/tmp/Clip.mp4".to_string(),
+            mime_type: "video/mp4".to_string(),
+            content_type: ContentType::Video,
+            quality: Some("4320p MP4".to_string()),
+            total_bytes: 0,
+            downloaded_bytes: 0,
+            audio_total_bytes: 0,
+            audio_downloaded_bytes: 0,
+            status: DownloadStatus::Running,
+            error: None,
+            duration_sec: 30,
+            created_at: 0,
+            completed_at: 0,
+            in_vault: false,
+            deleted_at: 0,
+            last_played_position_ms: 0,
+            speed_bps: 0,
+            protocol: StreamProtocol::Http,
+            extract_audio: false,
+            clip_start_ms: 15_000,
+            clip_end_ms: 45_000,
+            start_after: 0,
+            headers: HashMap::new(),
+        };
+
+        let args = build_ytdlp_clip_args(
+            "https://www.youtube.com/watch?v=abc123def45",
+            &task,
+            false,
+            "/tmp/task-7.ytclip.%(ext)s",
+            Some(Path::new("/usr/bin")),
+        );
+        assert!(args.contains(&"--download-sections".to_string()));
+        assert!(args.contains(&"*15.000-45.000".to_string()));
+        assert!(args.iter().any(|a| a.contains("height<=4320")));
+        assert!(args.contains(&"--merge-output-format".to_string()));
+        assert!(args.contains(&"mkv".to_string()));
+    }
+}
+
+

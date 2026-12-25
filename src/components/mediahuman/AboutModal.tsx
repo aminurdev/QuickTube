@@ -59,7 +59,7 @@ export const AboutModal: React.FC = () => {
                 Downloader
               </h4>
               <p className="text-[12px] text-[var(--mh-text-muted)] mt-0.5">
-                Version 2.0.0 · 4K/8K Video, Playlists, Channels &amp; Audio
+                Version 2.0.0 · 4K/8K+ Video, Playlists, Channels &amp; Audio
               </p>
             </div>
           </div>

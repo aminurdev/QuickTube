@@ -219,10 +219,10 @@ impl Database {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let proto_str: String = r.get(24)?;
-        let protocol = if proto_str == "HLS" {
-            StreamProtocol::Hls
-        } else {
-            StreamProtocol::Http
+        let protocol = match proto_str.as_str() {
+            "HLS" => StreamProtocol::Hls,
+            "DASH" => StreamProtocol::Dash,
+            _ => StreamProtocol::Http,
         };
         Ok(DownloadTask {
             id: r.get(0)?,
@@ -362,6 +362,7 @@ impl Database {
         };
         let proto = match t.protocol {
             StreamProtocol::Hls => "HLS",
+            StreamProtocol::Dash => "DASH",
             StreamProtocol::Http => "HTTP",
         };
         conn.execute(

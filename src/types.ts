@@ -81,7 +81,7 @@ export interface PageResult<T> {
 }
 
 export type FormatKind = "AUDIO" | "VIDEO" | "IMAGE";
-export type StreamProtocol = "HTTP" | "HLS";
+export type StreamProtocol = "HTTP" | "HLS" | "DASH";
 
 export interface DownloadOption {
   id: string;
@@ -96,6 +96,10 @@ export interface DownloadOption {
   audioSizeBytes: number;
   bitrate: number;
   height: number;
+  width?: number;
+  fps?: number;
+  vcodec?: string | null;
+  dynamicRange?: string | null;
   label: string | null;
   protocol: StreamProtocol;
   extractAudio: boolean;
@@ -133,6 +137,8 @@ export interface VideoDetails {
   headers: Record<string, string>;
   itemsMode: boolean;
   cuttable: boolean;
+  clipStartMs?: number;
+  clipEndMs?: number;
 }
 
 export interface ChannelDetails {
@@ -430,7 +436,10 @@ export const BATCH_QUALITIES = [
   { id: "P360", label: "Fast (360p)", hint: "Small files" },
   { id: "P720", label: "High quality (720p)", hint: "Recommended" },
   { id: "P1080", label: "Full HD (1080p)", hint: "Large files" },
-  { id: "BEST", label: "Best available", hint: "Up to 4K" },
+  { id: "P1440", label: "2K QHD (1440p)", hint: "Very sharp" },
+  { id: "P2160", label: "4K UHD (2160p)", hint: "Ultra HD" },
+  { id: "P4320", label: "8K UHD (4320p)", hint: "Maximum detail" },
+  { id: "BEST", label: "Best available", hint: "Highest available (8K / 16K+)" },
 ] as const;
 
 export const FEED_CATEGORIES = [

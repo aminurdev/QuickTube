@@ -177,7 +177,10 @@ export const SettingsScreen: React.FC = () => {
                     ["P360", "360p"],
                     ["P720", "720p"],
                     ["P1080", "1080p"],
-                    ["BEST", "Best"],
+                    ["P1440", "2K (1440p)"],
+                    ["P2160", "4K (2160p)"],
+                    ["P4320", "8K (4320p)"],
+                    ["BEST", "Best (Max)"],
                     ["AUDIO", "Audio"],
                     ["MP3", "MP3"],
                   ].map(([k, label]) => (

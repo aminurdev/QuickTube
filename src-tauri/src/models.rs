@@ -189,6 +189,7 @@ pub enum FormatKind {
 pub enum StreamProtocol {
     Http,
     Hls,
+    Dash,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,11 +207,68 @@ pub struct DownloadOption {
     pub audio_size_bytes: i64,
     pub bitrate: i32,
     pub height: i32,
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub fps: i32,
+    #[serde(default)]
+    pub vcodec: Option<String>,
+    #[serde(default)]
+    pub dynamic_range: Option<String>,
     pub label: Option<String>,
     pub protocol: StreamProtocol,
     pub extract_audio: bool,
     pub thumbnail: Option<String>,
     pub images: Vec<String>,
+}
+
+/// Returns the standard resolution height for a video frame.
+/// Portrait videos (e.g. 2160x3840 or 4320x7680) use their shorter side so they map to 2160p/4320p,
+/// while landscape/square videos use their height (or estimated 16:9 height when only width is present).
+pub fn effective_resolution_height(width: i32, height: i32) -> i32 {
+    if width > 0 && height > 0 {
+        if height > width {
+            width
+        } else {
+            height
+        }
+    } else if height > 0 {
+        height
+    } else if width > 0 {
+        ((width as f64) * 9.0 / 16.0).round() as i32
+    } else {
+        0
+    }
+}
+
+/// Returns a short tier badge ("16K", "12K", "8K", "6K", "5K", "4K", "2K", "HD")
+/// handling standard 16:9, DCI, ultrawide cinema, and vertical/portrait aspect ratios.
+pub fn resolution_tier_label(width: i32, height: i32) -> Option<&'static str> {
+    let long_side = width.max(height);
+    let short_side = if width > 0 && height > 0 {
+        width.min(height)
+    } else {
+        height.max(width)
+    };
+    if short_side >= 8640 || long_side >= 15000 {
+        Some("16K")
+    } else if short_side >= 6480 || long_side >= 11500 {
+        Some("12K")
+    } else if short_side >= 4320 || long_side >= 7200 {
+        Some("8K")
+    } else if short_side >= 3160 || long_side >= 5760 {
+        Some("6K")
+    } else if short_side >= 2880 || long_side >= 4800 {
+        Some("5K")
+    } else if short_side >= 2160 || long_side >= 3600 {
+        Some("4K")
+    } else if short_side >= 1440 || long_side >= 2400 {
+        Some("2K")
+    } else if short_side >= 720 || long_side >= 1200 {
+        Some("HD")
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,6 +307,10 @@ pub struct VideoDetails {
     pub headers: HashMap<String, String>,
     pub items_mode: bool,
     pub cuttable: bool,
+    #[serde(default)]
+    pub clip_start_ms: i64,
+    #[serde(default)]
+    pub clip_end_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

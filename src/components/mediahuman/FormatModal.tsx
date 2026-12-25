@@ -107,6 +107,7 @@ export const FormatModal: React.FC = () => {
                       <button
                         key={q.id}
                         type="button"
+                        title={q.label}
                         onClick={() => updateSettings({ videoQuality: q.id })}
                         className={`h-[28px] px-2.5 rounded-md text-[12px] font-semibold transition-colors cursor-pointer ${
                           active
@@ -114,7 +115,11 @@ export const FormatModal: React.FC = () => {
                             : "bg-[var(--surface)] text-[var(--mh-text-muted)] hover:text-[var(--mh-text)] hover:bg-[var(--surface-high)]"
                         }`}
                       >
-                        {q.id === "BEST" ? "Best (8K/4K)" : `${q.id}p`}
+                        {q.id === "BEST"
+                          ? "Best (Max)"
+                          : q.height >= 1440
+                          ? `${q.short} (${q.id}p)`
+                          : `${q.id}p`}
                       </button>
                     );
                   })}

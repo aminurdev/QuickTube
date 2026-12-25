@@ -309,6 +309,7 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    const nextSnapshot = { ...settingsRef.current, ...patch };
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       try {
@@ -321,6 +322,23 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       return next;
     });
+
+    if (patch.videoQuality !== undefined) {
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.state !== "READY" || it.audioOnly || !it.details) return it;
+          const nextOpt = pickOptionForMode(it.details.options, false, nextSnapshot);
+          if (!nextOpt) return it;
+          return {
+            ...it,
+            selectedOptionId: nextOpt.id,
+            qualityLabel: formatQualityShort(nextOpt),
+            totalBytes:
+              Math.max(0, nextOpt.sizeBytes) + Math.max(0, nextOpt.audioSizeBytes),
+          };
+        }),
+      );
+    }
   }, []);
 
   const refreshTools = useCallback(async () => {
@@ -651,6 +669,9 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const totalSize = best
               ? Math.max(0, best.sizeBytes) + (audioOnly ? 0 : Math.max(0, best.audioSizeBytes))
               : -1;
+            const hasResolvedClip =
+              (details.clipEndMs ?? 0) > (details.clipStartMs ?? 0);
+            const hasExistingClip = it.clipEndMs > it.clipStartMs;
             return {
               ...it,
               state: nextState,
@@ -660,6 +681,16 @@ export const DownloaderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               year: it.year || details.uploadDate?.slice(0, 4) || "",
               thumbnail: details.item.thumbnail || it.thumbnail,
               durationSec: details.item.durationSec > 0 ? details.item.durationSec : it.durationSec,
+              clipStartMs: hasExistingClip
+                ? it.clipStartMs
+                : hasResolvedClip
+                ? details.clipStartMs ?? 0
+                : it.clipStartMs,
+              clipEndMs: hasExistingClip
+                ? it.clipEndMs
+                : hasResolvedClip
+                ? details.clipEndMs ?? 0
+                : it.clipEndMs,
               details,
               selectedOptionId: best?.id ?? null,
               qualityLabel: best ? formatQualityShort(best) : null,

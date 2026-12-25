@@ -122,8 +122,8 @@ export const TopToolbar: React.FC = () => {
         <span className="text-[13px] font-normal text-[var(--mh-text)] truncate">
           <span className="text-[var(--mh-text-muted)]">Output format: </span>
           <span className="font-medium text-[var(--mh-text)]">{fmt.primary}</span>
-          {fmt.secondary && settings.audioOnlyMode && (
-            <span className="text-[var(--mh-text-muted)] ml-1">{fmt.secondary}</span>
+          {fmt.secondary && (
+            <span className="text-[var(--mh-text-muted)] ml-1.5">· {fmt.secondary}</span>
           )}
         </span>
       </button>

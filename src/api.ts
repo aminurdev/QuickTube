@@ -297,7 +297,7 @@ export function classifyLink(raw: string): "VIDEO" | "PLAYLIST" | "CHANNEL" | "O
   const host = urlHost(url);
   if (host === "youtu.be" || host === "youtube.com" || host === "music.youtube.com") {
     if (isYouTubePlaylistUrl(url)) return "PLAYLIST";
-    if (youtubeVideoId(url)) return "VIDEO";
+    if (youtubeVideoId(url) || url.includes("/clip/")) return "VIDEO";
     if (
       url.includes("/channel/") ||
       url.includes("/@") ||

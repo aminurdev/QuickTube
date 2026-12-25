@@ -91,14 +91,22 @@ export const VIDEO_FORMAT_OPTIONS: {
   },
 ];
 
-export const VIDEO_QUALITY_OPTIONS: { id: string; label: string; height: number }[] = [
-  { id: "BEST", label: "Best available (up to 8K)", height: 9999 },
-  { id: "2160", label: "4K Ultra HD (2160p)", height: 2160 },
-  { id: "1440", label: "2K Quad HD (1440p)", height: 1440 },
-  { id: "1080", label: "Full HD (1080p)", height: 1080 },
-  { id: "720", label: "HD (720p)", height: 720 },
-  { id: "480", label: "SD (480p)", height: 480 },
-  { id: "360", label: "Low (360p)", height: 360 },
+export const VIDEO_QUALITY_OPTIONS: {
+  id: string;
+  label: string;
+  short: string;
+  height: number;
+}[] = [
+  { id: "BEST", label: "Best available (8K / 16K+)", short: "Best", height: Number.MAX_SAFE_INTEGER },
+  { id: "8640", label: "16K Ultra HD (8640p)", short: "16K", height: 8640 },
+  { id: "4320", label: "8K Ultra HD (4320p)", short: "8K", height: 4320 },
+  { id: "2880", label: "5K Ultra HD (2880p)", short: "5K", height: 2880 },
+  { id: "2160", label: "4K Ultra HD (2160p)", short: "4K", height: 2160 },
+  { id: "1440", label: "2K Quad HD (1440p)", short: "2K", height: 1440 },
+  { id: "1080", label: "Full HD (1080p)", short: "1080p", height: 1080 },
+  { id: "720", label: "HD (720p)", short: "720p", height: 720 },
+  { id: "480", label: "SD (480p)", short: "480p", height: 480 },
+  { id: "360", label: "Low (360p)", short: "360p", height: 360 },
 ];
 
 export const AUDIO_FORMAT_OPTIONS: {
@@ -200,10 +208,9 @@ export function getToolbarFormatSummary(settings: AppSettings): {
     VIDEO_FORMAT_OPTIONS[0];
   const vq =
     VIDEO_QUALITY_OPTIONS.find((q) => q.id === settings.videoQuality) ?? VIDEO_QUALITY_OPTIONS[0];
-  const qShort = vq.id === "BEST" ? "Best" : `${vq.id}p`;
   return {
     primary: vfmt.short,
-    secondary: qShort,
+    secondary: vq.short,
   };
 }
 
@@ -227,6 +234,21 @@ export function parseArtistAndTitle(rawTitle: string, uploader: string): {
     artist: uploader.replace(/\s*-\s*Topic$/i, "").trim(),
     title: clean || "Untitled",
   };
+}
+
+/**
+ * Resolves a video quality setting (e.g. "BEST", "8640", "4320", "P2160") into a max height.
+ */
+export function resolveTargetVideoHeight(videoQuality: string): number {
+  const raw = (videoQuality || "BEST").trim().toUpperCase();
+  if (raw === "BEST" || raw === "ORIGINAL" || raw === "MAX") {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const preset = VIDEO_QUALITY_OPTIONS.find((q) => q.id === raw);
+  if (preset) return preset.height;
+  const digits = raw.replace(/^P/, "").replace(/P$/, "");
+  const parsed = Number.parseInt(digits, 10);
+  return Number.isFinite(parsed) && parsed >= 144 ? parsed : Number.MAX_SAFE_INTEGER;
 }
 
 /**
@@ -277,15 +299,36 @@ export function pickOptionForMode(
   const videoOpts = options.filter((o) => o.kind === "VIDEO" && !o.extractAudio);
   if (!videoOpts.length) return options[0];
 
-  const targetH =
-    VIDEO_QUALITY_OPTIONS.find((q) => q.id === settings.videoQuality)?.height ?? 9999;
+  const targetH = resolveTargetVideoHeight(settings.videoQuality);
 
-  const sorted = [...videoOpts].sort((a, b) => b.height - a.height);
-  if (targetH >= 9999) {
+  const sorted = [...videoOpts].sort(
+    (a, b) =>
+      b.height - a.height ||
+      (b.width || 0) - (a.width || 0) ||
+      (b.fps || 0) - (a.fps || 0) ||
+      b.bitrate - a.bitrate,
+  );
+  if (targetH >= Number.MAX_SAFE_INTEGER) {
     return sorted[0];
   }
   const atOrBelow = sorted.find((o) => o.height > 0 && o.height <= targetH);
   return atOrBelow ?? sorted[sorted.length - 1];
+}
+
+export function getResolutionBadge(opt: { height: number; width?: number }): string | null {
+  const w = opt.width || 0;
+  const h = opt.height || 0;
+  const longSide = Math.max(w, h);
+  const shortSide = w > 0 && h > 0 ? Math.min(w, h) : Math.max(w, h);
+  if (shortSide >= 8640 || longSide >= 15000) return "16K";
+  if (shortSide >= 6480 || longSide >= 11500) return "12K";
+  if (shortSide >= 4320 || longSide >= 7200) return "8K";
+  if (shortSide >= 3160 || longSide >= 5760) return "6K";
+  if (shortSide >= 2880 || longSide >= 4800) return "5K";
+  if (shortSide >= 2160 || longSide >= 3600) return "4K";
+  if (shortSide >= 1440 || longSide >= 2400) return "2K";
+  if (shortSide >= 720 || longSide >= 1200) return "HD";
+  return null;
 }
 
 export function formatQualityShort(opt: DownloadOption): string {
@@ -296,11 +339,12 @@ export function formatQualityShort(opt: DownloadOption): string {
     if (ext === "WAV") return "WAV";
     return ext;
   }
-  if (opt.height >= 4320) return "4320p 8K";
-  if (opt.height >= 2160) return "2160p 4K";
-  if (opt.height >= 1440) return "1440p 2K";
-  if (opt.height > 0) return `${opt.height}p`;
-  return "Video";
+  const badge = getResolutionBadge(opt);
+  if (opt.height > 0) {
+    if (badge && badge !== "HD") return `${opt.height}p ${badge}`;
+    return `${opt.height}p`;
+  }
+  return badge || "Video";
 }
 
 export function applyFilenameTemplate(

@@ -61,6 +61,21 @@ function defaultChoice(all: DownloadOption[], pref: string): DownloadOption | nu
     case "P1080":
       pick = near(1080);
       break;
+    case "P1440":
+      pick = near(1440);
+      break;
+    case "P2160":
+      pick = near(2160);
+      break;
+    case "P2880":
+      pick = near(2880);
+      break;
+    case "P4320":
+      pick = near(4320);
+      break;
+    case "P8640":
+      pick = near(8640);
+      break;
     case "BEST":
       pick = videos[videos.length - 1];
       break;
@@ -70,8 +85,11 @@ function defaultChoice(all: DownloadOption[], pref: string): DownloadOption | nu
     case "MP3":
       pick = audio.find((a) => a.ext === "mp3") ?? audio[0];
       break;
-    default:
-      pick = near(720);
+    default: {
+      const m = /^P?(\d+)$/i.exec(pref || "");
+      pick = m ? near(parseInt(m[1], 10)) : near(720);
+      break;
+    }
   }
   return pick ?? near(720) ?? videos[Math.floor(videos.length / 2)] ?? ordered[0] ?? null;
 }
@@ -85,7 +103,9 @@ function formatHint(o: DownloadOption): string {
   if (o.height > 0 && o.height <= 480) return "Normal quality, saves space";
   if (o.height > 480 && o.height <= 720) return "Clear view, quick to download";
   if (o.height > 720 && o.height <= 1100) return "Sharp detail for desktop screens";
-  if (o.height > 1100) return "Best detail for big monitors";
+  if (o.height > 1100 && o.height < 2160) return "Crisp 2K detail for high-DPI monitors";
+  if (o.height >= 2160 && o.height < 4320) return "4K+ Ultra HD for big displays";
+  if (o.height >= 4320) return "8K+ Ultra HD, maximum original detail";
   return o.info;
 }
 
@@ -123,6 +143,13 @@ export const DownloadSheetHost: React.FC = () => {
     try {
       const d = await api.resolveDownloadUrl(targetUrl, force);
       setDetails(d);
+      if ((d.clipEndMs ?? 0) > (d.clipStartMs ?? 0)) {
+        const s = d.clipStartMs ?? 0;
+        const e = d.clipEndMs ?? 0;
+        setCut([s, e]);
+        setStartText(formatDurationMs(s));
+        setEndText(formatDurationMs(e));
+      }
     } catch (e: unknown) {
       setDetails(null);
       setError(String(e));

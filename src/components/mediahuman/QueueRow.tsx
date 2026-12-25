@@ -19,7 +19,7 @@ import {
 import { formatBytes, formatDuration, formatDurationMs, formatSpeed } from "../../api";
 import { useDownloader } from "../../state/DownloaderContext";
 import type { DownloadOption, QueueItem } from "../../types";
-import { formatEta, formatQualityShort } from "../../utils/mediahuman";
+import { formatEta, formatQualityShort, getResolutionBadge } from "../../utils/mediahuman";
 
 interface QueueRowProps {
   item: QueueItem;
@@ -77,8 +77,14 @@ export const QueueRow: React.FC<QueueRowProps> = ({
     }
     return item.details.options
       .filter((o) => o.kind === "VIDEO" && !o.extractAudio)
-      .sort((a, b) => b.height - a.height)
-      .slice(0, 6);
+      .sort(
+        (a, b) =>
+          b.height - a.height ||
+          (b.width || 0) - (a.width || 0) ||
+          (b.fps || 0) - (a.fps || 0) ||
+          b.bitrate - a.bitrate,
+      )
+      .slice(0, 8);
   }, [item.details, item.audioOnly]);
 
   const pct =
@@ -351,15 +357,7 @@ export const QueueRow: React.FC<QueueRowProps> = ({
                 {modeOptions.map((opt) => {
                   const active = opt.id === item.selectedOptionId;
                   const supTag =
-                    opt.kind === "VIDEO"
-                      ? opt.height >= 4320
-                        ? "8K"
-                        : opt.height >= 1440
-                        ? "4K"
-                        : opt.height >= 720
-                        ? "HD"
-                        : null
-                      : null;
+                    opt.kind === "VIDEO" ? getResolutionBadge(opt) : null;
                   const baseLabel =
                     opt.kind === "VIDEO" && opt.height > 0
                       ? `${opt.height}p`
@@ -368,6 +366,7 @@ export const QueueRow: React.FC<QueueRowProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      title={opt.info ? `${opt.title} · ${opt.info}` : opt.title}
                       onClick={(e) => {
                         e.stopPropagation();
                         selectItemOption(item.uid, opt.id);
